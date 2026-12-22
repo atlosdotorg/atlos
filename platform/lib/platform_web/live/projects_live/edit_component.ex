@@ -1155,22 +1155,8 @@ defmodule PlatformWeb.ProjectsLive.EditComponent do
                                                   <% end %>
                                                 </div>
                                               </.modal>
-                                            <% else %>
-                                              <div
-                                                :if={
-                                                  @actively_editing_attribute_id != :decorators ||
-                                                    Ecto.Changeset.get_field(
-                                                      f_attr.source,
-                                                      :decorator_for
-                                                    ) == ""
-                                                }
-                                                class="hidden"
-                                              >
-                                                <.edit_custom_project_attribute
-                                                  f_attr={f_attr}
-                                                  nonce={@custom_attribute_changeset_nonce}
-                                                />
-                                              </div>
+                                              <%!-- We don't need any fields for the other attributes: `inputs_for` includes
+                                              their IDs in the form, and values that aren't submitted don't change. --%>
                                             <% end %>
                                           </div>
                                         <% end %>
