@@ -124,6 +124,13 @@ defmodule PlatformWeb.OAuthAuthorizeController do
                  "invalid_request",
                  "code_challenge_method must be S256"
                ),
+             # An S256 challenge is a SHA-256 hash in unpadded URL-safe base64
+             :ok <-
+               check(
+                 params["code_challenge"] =~ ~r/\A[A-Za-z0-9_-]{43}\z/,
+                 "invalid_request",
+                 "code_challenge must be a base64url-encoded SHA-256 hash"
+               ),
              :ok <-
                check(valid_resource?(params["resource"]), "invalid_target", "unknown resource"),
              {:ok, scopes} <- parse_scope(params["scope"]) do

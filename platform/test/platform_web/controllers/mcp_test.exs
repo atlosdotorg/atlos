@@ -470,6 +470,15 @@ defmodule PlatformWeb.MCPTest do
 
     assert archived["upload_type"] == "direct"
 
+    # Invalid URLs are refused, and nothing is saved
+    for url <- ["notaurl", "atlos.org", "http://", "javascript://atlos.org/%0aalert(1)"] do
+      error = tool_error(token, "add_source_material", %{"slug" => media.slug, "url" => url})
+      assert error =~ "not valid URLs"
+      assert error =~ url
+    end
+
+    assert length(Material.get_media_versions_by_media(media)) == 2
+
     # Fetch one back
     %{"source_material" => fetched} =
       call_tool!(token, "get_source_material", %{"id" => version["id"]})

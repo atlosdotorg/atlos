@@ -266,6 +266,30 @@ defmodule PlatformWeb.MCP.Tools.Helpers do
   end
 
   @doc """
+  Require web URLs, with a hostname and an http or https scheme.
+  """
+  def validate_urls(urls) do
+    case Enum.reject(urls, &web_url?/1) do
+      [] ->
+        :ok
+
+      invalid ->
+        {:error,
+         "not valid URLs (they must begin with http:// or https://): " <>
+           Enum.map_join(invalid, ", ", &inspect/1)}
+    end
+  end
+
+  defp web_url?(url) when is_binary(url) do
+    uri = URI.parse(url)
+
+    uri.scheme in ["http", "https"] and is_binary(uri.host) and uri.host =~ "." and
+      not (url =~ ~r/\s/)
+  end
+
+  defp web_url?(_), do: false
+
+  @doc """
   Render a changeset's errors as a map of field to message, suitable for
   returning to the model.
   """

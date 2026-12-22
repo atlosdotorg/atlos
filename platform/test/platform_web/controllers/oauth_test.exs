@@ -173,6 +173,23 @@ defmodule PlatformWeb.OAuthTest do
              )
     end
 
+    test "accepts redirect URIs of up to 2,000 characters" do
+      base = @redirect_uri <> "?x="
+      longest = base <> String.duplicate("a", 2000 - String.length(base))
+      client_id = register_client([longest])
+
+      user = user_fixture()
+      project_fixture(%{}, owner: user)
+      assert is_binary(approve(user, client_id, "edit", %{"redirect_uri" => longest}))
+
+      conn =
+        build_conn()
+        |> put_req_header("content-type", "application/json")
+        |> post("/oauth/register", Jason.encode!(%{redirect_uris: [longest <> "a"]}))
+
+      assert json_response(conn, 400)["error"] == "invalid_redirect_uri"
+    end
+
     test "rejects unsafe redirect URIs" do
       for uri <- [
             "http://evil.example.com/cb",
@@ -222,14 +239,19 @@ defmodule PlatformWeb.OAuthTest do
       user = user_fixture()
       client_id = register_client()
 
-      conn =
-        build_conn()
-        |> log_in_user(user)
-        |> get("/oauth/authorize", authorize_params(client_id, %{"code_challenge" => ""}))
+      for bad_challenge <- ["", "short", String.duplicate("a", 300)] do
+        conn =
+          build_conn()
+          |> log_in_user(user)
+          |> get(
+            "/oauth/authorize",
+            authorize_params(client_id, %{"code_challenge" => bad_challenge})
+          )
 
-      {_, query} = redirect_query(conn)
-      assert query["error"] == "invalid_request"
-      assert query["state"] == "xyz"
+        {_, query} = redirect_query(conn)
+        assert query["error"] == "invalid_request"
+        assert query["state"] == "xyz"
+      end
 
       conn =
         build_conn()

@@ -55,6 +55,8 @@ defmodule PlatformWeb.MCP.Tools.AddSourceMaterial do
 
     with {:ok, slug} <- Helpers.require_string(args, "slug"),
          {:ok, url} <- Helpers.require_string(args, "url"),
+         url = String.trim(url),
+         :ok <- Helpers.validate_urls([url]),
          {:ok, media} <- Helpers.get_scoped_media(context, slug) do
       cond do
         not Helpers.can_edit?(context, media) ->
