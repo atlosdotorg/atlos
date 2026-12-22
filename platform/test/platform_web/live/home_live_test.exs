@@ -145,7 +145,7 @@ defmodule PlatformWeb.HomeLiveTest do
   end
 
   test "load more appends older incidents, without duplicates", %{conn: conn, user: user} do
-    media = for _ <- 1..55, do: media_fixture(%{}, for_user: user)
+    media = for _ <- 1..15, do: media_fixture(%{}, for_user: user)
     for m <- Enum.reverse(media), do: comment(m, user, "comment on #{m.slug}")
 
     {:ok, view, html} = live(conn, "/home")
@@ -155,7 +155,7 @@ defmodule PlatformWeb.HomeLiveTest do
       Regex.scan(~r/comment on (\w+)/, without_search(html)) |> Enum.map(&List.last/1)
     end
 
-    assert shown.(html) == Enum.take(slugs, 50)
+    assert shown.(html) == Enum.take(slugs, 10)
     assert view |> element("#feed-load-more") |> render_click() |> shown.() == slugs
   end
 

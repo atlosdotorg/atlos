@@ -66,6 +66,38 @@ Hooks.GlobalSearch = {
         this.loadIfOpen();
     }
 }
+Hooks.LoadMoreOnScroll = {
+    // Loads more items shortly before the user reaches the end of the list. The button remains usable, in
+    // case nothing new could be loaded.
+    check() {
+        if (this.loading || !this.el.isConnected) return;
+        if (this.el.getBoundingClientRect().top > window.innerHeight * 2) return;
+
+        const count = () => document.getElementById(this.el.dataset.list)?.childElementCount || 0;
+        const before = count();
+        this.loading = true;
+        this.pushEventTo(this.el, "load_more", {}, () => {
+            // Wait until the new items have been added to the page
+            requestAnimationFrame(() => {
+                this.loading = false;
+                if (count() > before) this.check();
+            });
+        });
+    },
+    mounted() {
+        this.observer = new IntersectionObserver(
+            entries => { if (entries.some(e => e.isIntersecting)) this.check(); },
+            { rootMargin: "0px 0px 100% 0px" }
+        );
+        this.observer.observe(this.el);
+    },
+    reconnected() {
+        this.loading = false;
+    },
+    destroyed() {
+        this.observer.disconnect();
+    }
+}
 Hooks.ScrollToTop = {
     mounted() {
         this.el.addEventListener("click", e => {
