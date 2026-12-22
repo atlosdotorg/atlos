@@ -351,9 +351,28 @@ defmodule PlatformWeb.OAuthTest do
       conn =
         build_conn()
         |> log_in_user(user_fixture())
-        |> post("/oauth/authorize", authorize_params(client_id) |> Map.put("decision", "approve"))
+        |> post(
+          "/oauth/authorize",
+          authorize_params(client_id)
+          |> Map.merge(%{"decision" => "approve", "access" => "edit"})
+        )
 
       assert redirected_to(conn) =~ "/oauth/authorize?"
+    end
+
+    test "approving requires a valid access level" do
+      user = user_fixture()
+      project_fixture(%{}, owner: user)
+      params = authorize_params(register_client()) |> Map.put("decision", "approve")
+
+      for access <- [%{}, %{"access" => "everything"}, %{"access" => ["edit"]}] do
+        conn =
+          build_conn() |> log_in_user(user) |> post("/oauth/authorize", Map.merge(params, access))
+
+        assert html_response(conn, 400) =~ "Choose what access to give"
+      end
+
+      assert Platform.Repo.aggregate(Platform.OAuth.AuthorizationCode, :count) == 0
     end
 
     test "denying redirects with access_denied" do
@@ -412,7 +431,7 @@ defmodule PlatformWeb.OAuthTest do
 
     test "loopback redirect URIs may use any port" do
       user = user_fixture()
-      project = project_fixture(%{}, owner: user)
+      project_fixture(%{}, owner: user)
       client_id = register_client(["http://127.0.0.1/callback"])
 
       conn =
@@ -421,7 +440,7 @@ defmodule PlatformWeb.OAuthTest do
         |> post(
           "/oauth/authorize",
           authorize_params(client_id, %{"redirect_uri" => "http://127.0.0.1:49152/callback"})
-          |> Map.merge(%{"decision" => "approve", "project_id" => project.id})
+          |> Map.merge(%{"decision" => "approve", "access" => "edit"})
         )
 
       assert redirected_to(conn) =~ "http://127.0.0.1:49152/callback?"

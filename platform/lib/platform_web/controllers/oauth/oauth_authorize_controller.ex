@@ -35,14 +35,8 @@ defmodule PlatformWeb.OAuthAuthorizeController do
   def create(conn, %{"decision" => "approve"} = params) do
     user = conn.assigns.current_user
 
-    with {:ok, request} <- validate_request(conn, params) do
-      level_scopes =
-        case params["access"] do
-          "read" -> ["read"]
-          "comment" -> ["read", "comment"]
-          _ -> OAuth.scopes()
-        end
-
+    with {:ok, request} <- validate_request(conn, params),
+         {:ok, level_scopes} <- access_level_scopes(conn, params["access"]) do
       scopes =
         request.scopes
         |> Enum.filter(&(&1 in level_scopes))
@@ -86,6 +80,13 @@ defmodule PlatformWeb.OAuthAuthorizeController do
       })
     end
   end
+
+  defp access_level_scopes(_conn, "read"), do: {:ok, ["read"]}
+  defp access_level_scopes(_conn, "comment"), do: {:ok, ["read", "comment"]}
+  defp access_level_scopes(_conn, "edit"), do: {:ok, ["read", "comment", "edit"]}
+
+  defp access_level_scopes(conn, _),
+    do: render_error(conn, "Choose what access to give this application, then try again.")
 
   defp validate_request(conn, params) do
     client = OAuth.get_client_by_client_id(params["client_id"])
