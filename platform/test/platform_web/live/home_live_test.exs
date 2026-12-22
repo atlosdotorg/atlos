@@ -47,7 +47,7 @@ defmodule PlatformWeb.HomeLiveTest do
 
     {:ok, view, _} = live(conn, "/home")
     feed = view |> element("#feed-load-more") |> has_element?()
-    html = render(view)
+    html = view |> render() |> without_search()
 
     assert feed
     refute html =~ "comment number 2"
@@ -115,6 +115,11 @@ defmodule PlatformWeb.HomeLiveTest do
     [media | _] = Material.get_recently_updated_media_paginated(for_user: user)
     assert length(media.updates) == 2
     assert media.last_update_time
+  end
+
+  # The search palette is on every page, and also lists recent updates
+  defp without_search(html) do
+    html |> Floki.parse_document!() |> Floki.filter_out("#globalsearch") |> Floki.raw_html()
   end
 
   defp set_role(media, user, role) do
