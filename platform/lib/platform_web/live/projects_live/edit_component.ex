@@ -15,6 +15,10 @@ defmodule PlatformWeb.ProjectsLive.EditComponent do
       raise PlatformWeb.Errors.Unauthorized, "You do not have permission to edit this project"
     end
 
+    # The options inputs aren't patched, so if the project changes underneath the form,
+    # re-create them; otherwise, we'd mistake options they lack for removed ones.
+    project_changed = Map.get(socket.assigns, :project, assigns.project) != assigns.project
+
     socket =
       socket
       |> assign(assigns)
@@ -30,7 +34,7 @@ defmodule PlatformWeb.ProjectsLive.EditComponent do
        Platform.Material.Attribute.active_attributes(project: socket.assigns.project)
      end)
      |> assign_new(:show_panes, fn -> [:general, :custom_attributes] end)
-     |> assign_custom_attribute_changeset()}
+     |> assign_custom_attribute_changeset(%{}, update_nonce: project_changed)}
   end
 
   defp close_modal(socket) do
@@ -160,7 +164,7 @@ defmodule PlatformWeb.ProjectsLive.EditComponent do
 
       {:error, changeset} ->
         {:noreply,
-         socket |> assign(:custom_attributes_changeset, changeset |> Map.put(:action, :validate))}
+         socket |> assign(:custom_attribute_changeset, changeset |> Map.put(:action, :validate))}
     end
   end
 
