@@ -234,10 +234,6 @@ function initializeIncidentMap(s) {
     };
     document.addEventListener("phx:update", onPageUpdate);
 
-    document.addEventListener("resize", () => {
-        map.resize();
-    });
-
     // Setup layer toggle button
     container.parentElement.querySelector(".layer-toggle-button").addEventListener("click", () => {
         map.once("idle", updateIncidents);
