@@ -6,12 +6,14 @@ defmodule Platform.GlobalSearch do
   import Ecto.Query, warn: false
   alias Platform.Projects.Project
   alias Platform.Material.Media
+  alias Platform.Material.MediaSearchDocument
   alias Platform.Material.MediaVersion
   alias Platform.Updates.Update
   alias Platform.Accounts.User
   alias Platform.Repo
 
   alias Platform.Permissions
+  alias Platform.Utils
 
   use Memoize
 
@@ -85,11 +87,14 @@ defmodule Platform.GlobalSearch do
     media_query =
       from(
         m in Media,
+        join: d in MediaSearchDocument,
+        on: d.media_id == m.id,
         where:
-          fragment("? @@ websearch_to_tsquery('simple', ?)", m.searchable, ^query_websearch) or
-            ilike(m.attr_description, ^"%#{query_only_alphaneumeric}%") or
-            ilike(m.searchable_text, ^"%#{query_cleaned}%") or
-            ilike(m.slug, ^"%#{query_only_alphaneumeric}%"),
+          fragment("? @@ websearch_to_tsquery('simple', ?)", d.searchable, ^query_websearch) or
+            like(d.body, fragment("lower(?)", ^Utils.contains_pattern(query_cleaned))) or
+            (like(d.body, fragment("lower(?)", ^Utils.contains_pattern(query_only_alphaneumeric))) and
+               (ilike(m.attr_description, ^"%#{query_only_alphaneumeric}%") or
+                  ilike(m.slug, ^"%#{query_only_alphaneumeric}%"))),
         join: p in assoc(m, :project),
         join: pm in assoc(p, :memberships),
         on: pm.user_id == ^user.id,
@@ -104,7 +109,7 @@ defmodule Platform.GlobalSearch do
           desc:
             fragment(
               "ts_rank_cd(?, websearch_to_tsquery('simple', ?))",
-              m.searchable,
+              d.searchable,
               ^query_websearch
             ),
           desc: m.inserted_at
@@ -119,7 +124,7 @@ defmodule Platform.GlobalSearch do
           cd_rank:
             fragment(
               "ts_rank_cd(?, websearch_to_tsquery('simple', ?))",
-              m.searchable,
+              d.searchable,
               ^query_websearch
             )
         }

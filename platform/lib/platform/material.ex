@@ -17,6 +17,7 @@ defmodule Platform.Material do
   alias Platform.Material.Attribute
   alias Platform.Material.MediaVersion
   alias Platform.Material.MediaSubscription
+  require Platform.Material.MediaSearch, as: MediaSearch
   alias Platform.Utils
   alias Platform.Updates
   alias Platform.Accounts.User
@@ -154,7 +155,7 @@ defmodule Platform.Material do
     Media
     |> join(:inner, [m], l in subquery(latest_updates), on: l.media_id == m.id, as: :latest)
     |> select_merge([m, latest: l], %{last_update_time: l.last_update_time})
-    |> _query_media(Keyword.put(opts, :distinct, false))
+    |> _query_media(opts)
     |> prepend_order_by([m, latest: l], desc: l.last_update_time, desc: m.id)
     |> limit(^Keyword.get(opts, :limit, 25))
     |> Repo.all()
@@ -221,10 +222,11 @@ defmodule Platform.Material do
   end
 
   defp apply_user_fields(media_query, %User{} = user, opts) do
+    # Subscriptions and assignments are unique per user and media, so joining them can't duplicate
+    # rows. Unread notifications aren't, so we check whether one exists instead of joining them:
+    # joining would require a `distinct` over every column, which forces Postgres to read and sort
+    # the full contents of every matching incident before it can apply a limit.
     from(m in media_query,
-      left_join: n in Platform.Notifications.Notification,
-      as: :notification,
-      on: n.media_id == m.id and n.user_id == ^user.id and not n.read,
       left_join: s in Platform.Material.MediaSubscription,
       as: :subscription,
       on: s.media_id == m.id and s.user_id == ^user.id,
@@ -232,17 +234,16 @@ defmodule Platform.Material do
       as: :assignment,
       on: a.media_id == m.id and a.user_id == ^user.id,
       select_merge: %{
-        has_unread_notification: not is_nil(n),
+        has_unread_notification: MediaSearch.has_unread_notification(m.id, ^user.id),
         has_subscription: not is_nil(s),
         is_assigned: not is_nil(a)
       },
-      where: ^(not Keyword.get(opts, :limit_to_unread_notifications, false)) or not is_nil(n),
       where: ^(not Keyword.get(opts, :limit_to_subscriptions, false)) or not is_nil(s),
       where: ^(not Keyword.get(opts, :limit_to_assignments, false)) or not is_nil(a)
     )
     |> then(fn query ->
-      if Keyword.get(opts, :distinct, true) do
-        query |> distinct(true)
+      if Keyword.get(opts, :limit_to_unread_notifications, false) do
+        where(query, [m], MediaSearch.has_unread_notification(m.id, ^user.id))
       else
         query
       end
