@@ -36,6 +36,28 @@ defmodule Platform.UpdatesTest do
       assert hd(updates).hidden == false
     end
 
+    test "the recently updated media feed only includes updates by the user it's restricted to" do
+      owner = user_fixture()
+      editor = user_fixture()
+      project = project_fixture(%{}, owner: owner)
+      media = media_fixture(%{project_id: project.id}, for_user: editor)
+
+      for {user, comment} <- [{owner, "by owner"}, {editor, "by editor"}] do
+        assert {:ok, _} =
+                 Updates.change_from_comment(media, user, %{"explanation" => comment})
+                 |> Updates.create_update_from_changeset()
+      end
+
+      comments = fn opts ->
+        [media] = Material.get_recently_updated_media_paginated([for_user: owner] ++ opts)
+        media.updates |> Enum.map(& &1.explanation) |> Enum.sort()
+      end
+
+      assert comments.([]) == ["by editor", "by owner"]
+      assert comments.(restrict_to_user: owner) == ["by owner"]
+      assert comments.(restrict_to_user: editor) == ["by editor"]
+    end
+
     test "change_update_visibility/2 changes visibility" do
       admin = admin_user_fixture()
       media = media_fixture(%{project_id: project_fixture(%{}, owner: admin).id})

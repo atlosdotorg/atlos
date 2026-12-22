@@ -233,9 +233,17 @@ defmodule Platform.Material do
       |> Map.new(&{&1.id, &1})
 
     for {id, last_update_time} <- ids_and_times, item = media[id] do
-      link_updates_to_media(%{item | last_update_time: last_update_time})
+      %{item | last_update_time: last_update_time}
+      |> restrict_updates_to_user(Keyword.get(opts, :restrict_to_user))
+      |> link_updates_to_media()
     end
   end
+
+  defp restrict_updates_to_user(%Media{updates: updates} = media, %User{id: user_id})
+       when is_list(updates),
+       do: %{media | updates: Enum.filter(updates, &(&1.user_id == user_id))}
+
+  defp restrict_updates_to_user(%Media{} = media, _user), do: media
 
   @doc """
   Returns the list of media subscribed to by the given user.

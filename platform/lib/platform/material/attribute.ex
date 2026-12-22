@@ -55,23 +55,21 @@ defmodule Platform.Material.Attribute do
   end
 
   # Building the attribute list is O(number of attributes) and is called per table cell, so we
-  # cache an index (list, by-name map, parent->children map) per project version in the process
-  # dictionary. Keyed on {id, updated_at} so edits to the project's attributes invalidate it.
+  # cache an index (list, by-name map, parent->children map) in the process dictionary. We keep one
+  # entry per project, alongside the project attributes it was built from (the only input to
+  # `build_attributes/1` that varies), and rebuild it if they differ. (`updated_at` is too coarse to
+  # detect rapid edits.) The comparison is only cheap if both sides are the same term in memory, so
+  # on a hit we remember the caller's copy, which it'll likely use for its next calls, too.
   defp attribute_index(project) do
-    key =
-      case project do
-        %Platform.Projects.Project{id: id, updated_at: updated_at} when not is_nil(id) ->
-          {__MODULE__, :index, id, updated_at}
+    key = {__MODULE__, :index, project && project.id}
+    project_attributes = project && project.attributes
 
-        nil ->
-          {__MODULE__, :index, nil}
+    case Process.get(key) do
+      {^project_attributes, index} ->
+        Process.put(key, {project_attributes, index})
+        index
 
-        _ ->
-          nil
-      end
-
-    case key && Process.get(key) do
-      nil ->
+      _ ->
         list = build_attributes(project)
 
         index = %{
@@ -80,17 +78,14 @@ defmodule Platform.Material.Attribute do
           children: Enum.group_by(list, &to_string(&1.parent))
         }
 
-        if key, do: Process.put(key, index)
-        index
-
-      index ->
+        Process.put(key, {project_attributes, index})
         index
     end
   end
 
   @doc "Forgets the attributes cached in the current process."
   def clear_process_cache() do
-    for {key = {__MODULE__, :index, _, _}, _value} <- Process.get(), do: Process.delete(key)
+    for {key = {__MODULE__, :index, _}, _value} <- Process.get(), do: Process.delete(key)
     :ok
   end
 
