@@ -529,69 +529,125 @@ defmodule Platform.Projects do
   end
 
   @doc """
-  Add `values` to the stored vocabulary of the given project attribute.
+  Get the options currently stored for the given project attribute, straight from
+  the database (unlike `get_project/1`, which is memoized). Returns `nil` if the
+  project or the attribute doesn't exist.
+  """
+  def get_stored_attribute_options(project_id, attribute_id) do
+    with %Project{} = project <- Repo.get(Project, project_id),
+         %ProjectAttribute{} = attribute <-
+           Enum.find(project.attributes, &(&1.id == attribute_id)) do
+      attribute.options || []
+    end
+  end
+
+  @doc """
+  Add values to the stored vocabulary of the project's attributes. Must be called
+  in the same transaction that writes the values to an incident (see
+  `Attribute.absorb_on_write/3`).
 
   Attributes that allow user-defined options keep a durable list of every value
   that has been used, so a value survives even after the last incident using it
   drops it. The vocabulary only grows here; removing a value is a deliberate act
   by an owner in the project's settings.
 
-  Values that can't be stored -- ones that are too long, or that would push the
-  vocabulary past `ProjectAttribute.max_options/0` -- are skipped.
-  This is a backstop, not the intended path: `Attribute.validate_attribute/4`
-  refuses such values up front, so an incident can never hold a value the
-  vocabulary lacks. It can still fire for writes that deliberately bypass
-  validation (`Material.update_media_attribute_internal/3`, used by migrations).
-
-  Returns `{:ok, project}` -- with the unmodified project when there is nothing
-  to absorb.
+  Takes a list of `{attribute_id, required, optional}`. The `required` values must
+  all end up as valid options: if one can't, nothing is stored and we return
+  `{:error, {attribute_id, reason, values}}`, where the reason is `:closed`,
+  `:too_long`, or `:full`. The `optional` values are stored if they fit. Returns
+  `:ok` otherwise.
   """
-  def absorb_attribute_values(project_id, attribute_id, values) when is_list(values) do
-    Repo.transaction(fn ->
-      # Lock the row: concurrent incident edits would otherwise read-modify-write
-      # the same embedded attribute list and silently drop each other's values.
-      project =
-        from(p in Project, where: p.id == ^project_id, lock: "FOR UPDATE")
-        |> Repo.one!()
+  def absorb_attribute_values(_project_id, []), do: :ok
+  def absorb_attribute_values(nil, _entries), do: :ok
 
-      attribute = Enum.find(project.attributes, &(&1.id == attribute_id))
+  def absorb_attribute_values(project_id, entries) do
+    query = from(p in Project, where: p.id == ^project_id)
+
+    # Most writes only use existing options, so check without a lock first. This
+    # reads the database, not the memoized project, which might be stale.
+    case plan_absorption(Repo.one(query), entries) do
+      {:ok, additions} when additions == %{} ->
+        :ok
+
+      {:ok, _} ->
+        # Lock the row: concurrent incident edits would otherwise read-modify-write
+        # the same embedded attribute list and silently drop each other's values.
+        # It's one row (and one lock) for all the attributes, so there's no lock
+        # ordering to get wrong.
+        project = query |> lock_project() |> Repo.one()
+
+        with {:ok, additions} <- plan_absorption(project, entries) do
+          if additions != %{}, do: add_options!(project, additions)
+          :ok
+        end
+
+      error ->
+        error
+    end
+  end
+
+  # Not `FOR UPDATE`: that conflicts with the `FOR KEY SHARE` lock that inserting an
+  # incident takes on its project, so two transactions that have each inserted an
+  # incident would deadlock.
+  defp lock_project(query), do: lock(query, "FOR NO KEY UPDATE")
+
+  # Determine which of the values need to be added to which attribute's options.
+  defp plan_absorption(nil, _entries), do: {:ok, %{}}
+
+  defp plan_absorption(%Project{} = project, entries) do
+    Enum.reduce_while(entries, {:ok, %{}}, fn {id, required, optional}, {:ok, additions} ->
+      attribute = Enum.find(project.attributes, &(&1.id == id))
+      existing = if is_nil(attribute), do: [], else: attribute.options || []
 
       cond do
-        is_nil(attribute) or not attribute.allow_user_defined_options ->
-          project
+        is_nil(attribute) ->
+          {:cont, {:ok, additions}}
+
+        not attribute.allow_user_defined_options ->
+          case Enum.uniq(required) -- existing do
+            [] -> {:cont, {:ok, additions}}
+            invalid -> {:halt, {:error, {id, :closed, invalid}}}
+          end
 
         true ->
-          existing = attribute.options || []
-          room = ProjectAttribute.max_options() - length(existing)
+          {storable, unstorable} =
+            Enum.split_with(
+              Enum.uniq(required ++ optional) -- existing,
+              &(is_binary(&1) and String.length(&1) <= ProjectAttribute.max_option_length())
+            )
 
-          additions =
-            values
-            |> Enum.reject(&(&1 in existing))
-            |> Enum.uniq()
-            |> Enum.filter(&(String.length(&1) <= ProjectAttribute.max_option_length()))
-            |> Enum.take(max(room, 0))
+          room = max(ProjectAttribute.max_options() - length(existing), 0)
+          {new, overflow} = Enum.split(storable, room)
 
-          if additions == [] do
-            project
-          else
-            # Note: this must be a changeset, not a modified struct. `put_embed`
-            # runs structs through `Ecto.Changeset.change/1`, which treats them
-            # as data rather than changes, so a struct edit persists nothing.
-            updated =
-              Enum.map(project.attributes, fn a ->
-                if a.id == attribute_id do
-                  Ecto.Changeset.change(a, options: existing ++ additions)
-                else
-                  a
-                end
-              end)
+          cond do
+            Enum.any?(unstorable, &(&1 in required)) ->
+              {:halt, {:error, {id, :too_long, Enum.filter(unstorable, &(&1 in required))}}}
 
-            project
-            |> Ecto.Changeset.change()
-            |> Ecto.Changeset.put_embed(:attributes, updated)
-            |> Repo.update!()
+            Enum.any?(overflow, &(&1 in required)) ->
+              {:halt, {:error, {id, :full, Enum.filter(overflow, &(&1 in required))}}}
+
+            new == [] ->
+              {:cont, {:ok, additions}}
+
+            true ->
+              {:cont, {:ok, Map.put(additions, id, new)}}
           end
       end
     end)
+  end
+
+  defp add_options!(%Project{} = project, additions) do
+    # Note: these must be changesets, not modified structs. `put_embed` runs
+    # structs through `Ecto.Changeset.change/1`, which treats them as data rather
+    # than changes, so a struct edit persists nothing.
+    updated =
+      Enum.map(project.attributes, fn a ->
+        Ecto.Changeset.change(a, options: (a.options || []) ++ Map.get(additions, a.id, []))
+      end)
+
+    project
+    |> Ecto.Changeset.change()
+    |> Ecto.Changeset.put_embed(:attributes, updated)
+    |> Repo.update!()
   end
 end
