@@ -368,7 +368,7 @@ defmodule PlatformWeb.MCPTest do
     assert error =~ "at least 8"
   end
 
-  test "update_incident_attribute updates core and custom attributes, refuses restricted ones" do
+  test "update_incident_attribute updates core, custom, and restricted attributes" do
     project = project_fixture()
     token = api_token_fixture(%{project_id: project.id, permissions: [:read, :comment, :edit]})
     media = media_fixture(%{project_id: project.id})
@@ -409,16 +409,28 @@ defmodule PlatformWeb.MCPTest do
 
     assert error =~ "message"
 
-    # Restricted attributes are refused
-    error =
-      tool_error(token, "update_incident_attribute", %{
+    # As in the REST API, tokens with edit permission can set restricted attributes
+    for {attribute, value} <- [{"tags", ["a tag"]}, {"restrictions", ["Frozen"]}] do
+      call_tool!(token, "update_incident_attribute", %{
         "slug" => media.slug,
-        "attribute" => "restrictions",
-        "value" => ["Frozen"],
-        "message" => "freezing"
+        "attribute" => attribute,
+        "value" => value,
+        "message" => "setting a restricted attribute"
       })
+    end
 
-    assert error =~ "restricted"
+    updated = Material.get_media!(media.id)
+    assert updated.attr_tags == ["a tag"]
+    assert updated.attr_restrictions == ["Frozen"]
+
+    created =
+      call_tool!(token, "create_incident", %{
+        "description" => "a hidden incident",
+        "sensitive" => ["Not Sensitive"],
+        "attributes" => %{"restrictions" => ["Hidden"]}
+      })["incident"]
+
+    assert created["restrictions"] == ["Hidden"]
 
     # Unknown attributes point at get_project
     error =

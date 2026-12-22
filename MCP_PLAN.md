@@ -123,7 +123,7 @@ Clients that can't send a custom header (e.g. claude.ai connectors) connect thro
 - **Acting as the user:** an OAuth token acts as the user who approved it (`PlatformWeb.MCP.Context`). In each project its scopes are capped by the user's *current* role there (owner/manager/editor: all; viewer: read+comment; data-only viewer: read, without the activity feed). Tools take an optional `project` argument (id or code, from the new `list_projects` tool); search and the activity feed span every reachable project when it's omitted, and incident tools infer the project from the slug. API tokens still reach only their own project. Each tool also runs the user permission checks (`can_view_media?`, `can_comment_on_media?`, `can_edit_media?`, …), so hidden incidents, removed source material, and hidden updates stay hidden. Removing the user from a project cuts access to that project; suspending them or `no_access` security mode cuts all access immediately. Activity is attributed to the user.
 - **Revocation:** users see and disconnect their connected apps under Settings → Connected Apps.
 - **Feature flag:** everything above, and `/mcp` itself, returns 404 unless `MCP_ENABLED=true`.
-- **Restricted attributes:** owners and managers who signed in can change them through `update_incident_attribute`; API tokens can't.
+- **Restricted attributes:** MCP follows the REST API: owners and managers who signed in can set them, and so can API tokens with `:edit`. Editors can't.
 
 ## 6. Security considerations
 
@@ -134,7 +134,7 @@ Clients that can't send a custom header (e.g. claude.ai connectors) connect thro
 
 ## 7. Open questions
 
-1. Should `update_incident_attribute` be allowed on restricted attributes (`is_restricted`, privileged values) with an `:edit` token, or should MCP be conservative and refuse? (Proposal: refuse in v1.)
+1. Should `update_incident_attribute` be allowed on restricted attributes (`is_restricted`, privileged values) with an `:edit` token, or should MCP be conservative and refuse? (Decided: allow, matching the REST API.)
 2. Library choice: `anubis_mcp` vs. hand-rolled Plug — prototype both in a spike; pick based on maintenance surface.
 3. Hosted Atlos: do we want MCP behind a feature/billing flag (`Plan.allowed_api` already exists — reuse it?). OAuth access currently isn't gated by `allowed_api`; edits made through it still count toward the user's edit limit.
 4. Naming: `/mcp` vs `/api/mcp`; whether Phase 0 REST fixes ship as v2 changes or start a v3 namespace.

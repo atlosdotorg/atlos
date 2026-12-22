@@ -93,7 +93,6 @@ defmodule PlatformWeb.MCP.Tools.CreateIncident do
       |> Enum.map(fn {key, _} -> {key, Attribute.get_attribute(key, project: project)} end)
       |> Enum.filter(fn {_, attribute} ->
         match?(%Attribute{is_restricted: true}, attribute) and
-          match?(%Platform.Accounts.User{}, context.actor) and
           not Helpers.can_set_restricted_attribute?(context, project, attribute)
       end)
       |> Enum.map(fn {key, _} -> key end)

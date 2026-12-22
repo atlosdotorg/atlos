@@ -139,10 +139,11 @@ defmodule PlatformWeb.MCP.Tools.Helpers do
 
   @doc """
   Whether the actor can set a restricted attribute when creating an incident.
-  API tokens never can.
+  As in the REST API, API tokens that can create incidents always can; users
+  must be project owners or managers.
   """
-  def can_set_restricted_attribute?(%Context{actor: %APIToken{}}, _project, _attribute),
-    do: false
+  def can_set_restricted_attribute?(%Context{actor: %APIToken{} = token}, _project, _attribute),
+    do: Permissions.can_api_token_create_media?(token)
 
   def can_set_restricted_attribute?(%Context{actor: %User{} = user}, project, attribute),
     do: Permissions.can_set_restricted_attribute_values_within_project?(user, project, attribute)
