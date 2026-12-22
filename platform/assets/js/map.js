@@ -157,6 +157,10 @@ function initializeIncidentMap(s) {
             return;
         }
 
+        if (!source && !map.getStyle()) {
+            return; // The style is still loading, so we can't add the incidents until the 'styledata' event
+        }
+
         if (source) {
             source.setData(decodeIncidents(data));
         } else {
@@ -223,6 +227,9 @@ function initializeIncidentMap(s) {
         updateIncidents();
     });
 
+    // Changing the style removes the incidents
+    map.on("styledata", updateIncidents);
+
     let onPageUpdate = () => {
         if (container.isConnected) {
             updateIncidents();
@@ -236,12 +243,7 @@ function initializeIncidentMap(s) {
 
     // Setup layer toggle button
     container.parentElement.querySelector(".layer-toggle-button").addEventListener("click", () => {
-        map.once("idle", updateIncidents);
-        if (map.getStyle().name == "Satellite (Atlos)") {
-            style = defaultMapStyle;
-        } else {
-            style = satelliteMapStyle;
-        }
+        style = style === satelliteMapStyle ? defaultMapStyle : satelliteMapStyle;
         map.setStyle(style);
     })
 
