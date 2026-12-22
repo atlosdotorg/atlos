@@ -25,11 +25,13 @@ defmodule Platform.GlobalSearch do
     if String.trim(query) == "" do
       %{media_versions: [], media: [], users: [], projects: [], updates: []}
     else
-      _perform_search(query, user)
+      _perform_search(query, user.id)
     end
   end
 
-  defmemo _perform_search(query, %User{} = user) when is_binary(query), expires_in: 10000 do
+  # Keyed on the user ID because the user struct changes on almost every page view.
+  defmemo _perform_search(query, user_id) when is_binary(query), expires_in: 10000 do
+    user = Platform.Accounts.get_user!(user_id)
     query_lower_raw = String.trim(query) |> String.downcase()
 
     query_cleaned =

@@ -31,7 +31,7 @@ defmodule Platform.Projects do
     |> preload(memberships: [:user])
   end
 
-  defmemo list_projects_for_user(%Accounts.User{} = user), expires_in: 1000 do
+  def list_projects_for_user(%Accounts.User{} = user) do
     get_users_project_memberships(user)
     |> Enum.sort_by(
       &if(user.active_project_membership_id == &1.id,
@@ -47,7 +47,7 @@ defmodule Platform.Projects do
   Returns active projects where the viewer is both 1) added and 2) is more than
   a viewer.
   """
-  defmemo list_editable_projects_for_user(%Accounts.User{} = user), expires_in: 1000 do
+  def list_editable_projects_for_user(%Accounts.User{} = user) do
     get_users_project_memberships(user)
     |> Enum.filter(fn pm -> pm.role != :viewer end)
     |> Enum.sort_by(
@@ -369,10 +369,15 @@ defmodule Platform.Projects do
   @doc """
   Gets the project memberships for a user.
   """
-  defmemo get_users_project_memberships(%Accounts.User{} = user), expires_in: 1000 do
+  def get_users_project_memberships(%Accounts.User{} = user),
+    do: _get_users_project_memberships(user.id)
+
+  # Keyed on the user ID rather than the user struct: the struct changes on almost every page view
+  # (it stores the user's most recent view preferences), so results would never be reused.
+  defmemo _get_users_project_memberships(user_id), expires_in: 1000 do
     Repo.all(
       from(pm in (ProjectMembership |> preload_project_memberships()),
-        where: pm.user_id == ^user.id
+        where: pm.user_id == ^user_id
       )
     )
   end
