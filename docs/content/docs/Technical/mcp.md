@@ -1,87 +1,100 @@
 ---
 title: MCP
-description: Connect AI assistants to Atlos with the Model Context Protocol.
+description: Connect AI assistants to Atlos.
 type: docs
 sidebar:
   open: true
 weight: 2
 ---
 
-Atlos speaks the [Model Context Protocol](https://modelcontextprotocol.io) (MCP), so AI assistants like Claude can search, read, and — if you allow it — update the incidents in your projects. The MCP server is built into the platform itself, so there is nothing to install.
+Atlos supports the [Model Context Protocol](https://modelcontextprotocol.io) (MCP), which lets investigators connect AI assistants like Claude to their projects. A connected assistant can search and read incidents. If you allow it, it can also comment on incidents, create them, and edit them.
+
+There are two ways to connect an assistant: with your Atlos account or with a project's API token.
 
 {{< callout type="info" >}}
-If you self-host Atlos, the MCP server is off by default. To turn it on, set the `MCP_ENABLED` environment variable to `true`.
+If you self-host Atlos, MCP is off by default. To turn it on, set the `MCP_ENABLED` environment variable to `true`. Replace `platform.atlos.org` with your own domain in the instructions below.
 {{< /callout >}}
 
-## Connecting
+## Connect with your Atlos account
+To connect an assistant that supports signing in, like Claude or Cursor:
+1. In your assistant's settings, add Atlos as a custom connector or MCP server with the URL `https://platform.atlos.org/mcp`. Your assistant will open Atlos in your browser.
+2. Log in to Atlos, if you aren't already logged in.
+3. Select what the assistant can do: read; read and comment; or read, comment, and edit.
+4. Click **Connect**.
 
-The MCP endpoint lives at `https://platform.atlos.org/mcp` (or your own host, if you self-host). There are two ways to connect an assistant to it: sign in with your Atlos account, or use a project API token.
+![The page for connecting an assistant to Atlos.](mcp-connect.png)
+<p style="text-align: center; margin: 0px; color: grey; font-size:12px;"><i>Atlos shows what an assistant will be able to do in each of your projects before you connect it.</i></p>
 
-### Sign in with your Atlos account
-
-Assistants that support signing in to MCP servers, such as Claude and Cursor, can connect with your Atlos account. Add Atlos as a custom connector or MCP server using the URL `https://platform.atlos.org/mcp`. Your assistant will open an Atlos page in your browser where you:
-
-1. Log in to Atlos, if you aren't already.
-2. Choose what the assistant can do: **read only**, **read and comment**, or **read, comment, and edit**.
-3. Press **Connect**.
-
-The assistant can then work in all of your projects, including ones you join later.
-
-With Claude Code, for example:
-
+To connect Claude Code, run this command, then run `/mcp` inside Claude Code and select Atlos to sign in:
 ```bash
 claude mcp add --transport http atlos https://platform.atlos.org/mcp
 ```
 
-Then run `/mcp` inside Claude Code and choose Atlos to sign in.
-
-When you connect this way, the assistant acts as you. Its comments and edits appear under your name in the incident's activity feed, marked "via an agent, using" and the app's name (such as Claude), so your team can tell them apart from what you did yourself. It can never do more than you can: it sees the same incidents you see, and in each project it's limited by your role there. If your role changes, the assistant's access changes with it. Here's the most it can do in a project, depending on your role:
+### What an assistant can access
+An assistant can work in all of your projects, including projects you join later. It can never do more than you can. The most it can do in a project depends on your role there:
 
 | Your role | What an assistant can do |
 |---|---|
-| Owner, Manager, Editor | Read, comment, and edit |
+| Owner, Manager, or Editor | Read, comment, and edit |
 | Viewer | Read and comment |
-| Data-only viewer | Read, but not the activity feed (just like in Atlos itself) |
+| Data-only viewer | Read incidents, but not the feed |
 
-{{< callout type="info" >}}
-You can see and disconnect your connected assistants at any time from the **Connected Apps** section of your [account settings](https://platform.atlos.org/settings). Disconnecting takes effect immediately. Changing or resetting your password disconnects all of them. If you're removed from a project, your assistants lose access to it too.
-{{< /callout >}}
+If your role changes, the assistant's access changes with it. If you're removed from a project, the assistant loses access to that project.
 
-### Use an API token
+### How an assistant's changes appear
+An assistant's comments and edits appear in the [feed](/incidents/comments-and-the-feed/) under your name, along with the name of the assistant.
 
-You can also connect with the same project-scoped [API tokens]({{< relref "api.md" >}}) as the REST API, passed as a bearer token. This is useful for automated workflows that shouldn't be tied to one person's account. API tokens are only available to project owners. With Claude Code:
+![Changes made by an assistant in an incident's feed.](mcp-feed.png)
+<p style="text-align: center; margin: 0px; color: grey; font-size:12px;"><i>Changes made through an assistant are marked in the feed.</i></p>
 
+### Disconnect an assistant
+To disconnect an assistant:
+1. Navigate to the **Account** page by clicking **Account** on the left sidebar menu.
+2. Find the assistant in the **Connected Apps** pane.
+3. Click **Disconnect**.
+
+![The Connected Apps pane.](mcp-connected-apps.png)
+<p style="text-align: center; margin: 0px; color: grey; font-size:12px;"><i>The Connected Apps pane lists every assistant connected to your account.</i></p>
+
+The assistant loses access immediately. Changing or resetting your password also disconnects all of your assistants.
+
+## Connect with an API token
+API tokens are useful for automated workflows that shouldn't depend on one person's account. A token only has access to its own project, and its changes appear in the feed under the token's name. Only project owners can create API tokens.
+
+To connect an assistant with an API token:
+1. [Create an API token]({{< relref "api.md#create-an-api-token" >}}) with the permissions the assistant needs.
+2. Add Atlos to your assistant with the URL `https://platform.atlos.org/mcp` and an `Authorization` header set to `Bearer <your token>`.
+
+In Claude Code, that looks like this:
 ```bash
 claude mcp add --transport http atlos https://platform.atlos.org/mcp \
-  --header "Authorization: Bearer YOUR_API_TOKEN"
+  --header "Authorization: Bearer <your token>"
 ```
 
-Actions taken with an API token are attributed to the token, not to a person.
-
-The server uses stateless Streamable HTTP: each request is a single JSON-RPC POST. Server-initiated streams (SSE) are not currently supported.
-
 ## Available tools
+Assistants only see the tools that their access allows.
 
-Which tools an assistant sees depends on the access you gave it (or the API token's permissions). A read-only connection only sees read tools:
-
-| Tool | Requires | What it does |
+| Tool | Access needed | What it does |
 |---|---|---|
-| `list_projects` | Read | The projects the assistant can access, and what it can do in each. |
-| `get_project` | Read | Project info, all attribute definitions (IDs, types, options), and the project's members. |
-| `search_incidents` | Read | Search and filter incidents; paginated summaries. |
-| `get_incident` | Read | Full detail for one incident, by slug, including who is assigned. |
-| `get_incident_updates` | Read | The activity feed, including comments, for one incident, one project, or all your projects. Can be limited to comments. |
-| `get_source_material` | Read | One piece of source material, with signed artifact download links. |
-| `add_comment` | Comment | Post a comment to an incident's feed. |
-| `add_source_material` | Editor | Attach a URL as source material, optionally archiving it. |
-| `create_incident` | Editor | Create an incident, including custom attribute values. |
-| `update_incident_attribute` | Editor | Set one attribute value, with a required explanation. This includes assigning people to an incident by username. |
+| `list_projects` | Read | Lists the projects the assistant can access and what it can do in each. |
+| `get_project` | Read | Returns a project's details, attributes, and members. |
+| `search_incidents` | Read | Searches and filters incidents. |
+| `get_incident` | Read | Returns the full details of an incident, including its assignees. |
+| `get_incident_updates` | Read | Returns the feed for an incident, a project, or all of your projects. |
+| `get_source_material` | Read | Returns a piece of source material, with temporary links to its files. |
+| `add_comment` | Comment | Comments on an incident. |
+| `add_source_material` | Edit | Adds a link as source material, and can archive it. |
+| `create_incident` | Edit | Creates an incident. |
+| `update_incident_attribute` | Edit | Updates one of an incident's attributes, including its assignees. |
 
-Every write appears in the incident's activity feed, attributed to you and the agent you connected (if you signed in) or to the API token. Attribute updates made over MCP always require an explanation message, so an assistant's actions are auditable. Restricted attributes (tags and an incident's restrictions) can only be changed by project owners and managers who signed in with their Atlos account, or with an API token that has edit permission, just like in the REST API. Nothing can be deleted over MCP.
+Some limits apply to every assistant:
+- **Explanations—** Assistants must explain every attribute they update. The explanation appears in the feed.
+- **Tags and restrictions—** Only project owners and managers can change these through an assistant. API tokens with edit permission can change them, too.
+- **Files—** Assistants can't upload files.
+- **Deletion—** Assistants can't delete anything.
 
-## Safety notes
-
-- **Give assistants only the access they need.** If an assistant only needs to research, choose **read only** when you connect it, or mint a read-only API token. MCP never grants more than you (or the token) already have.
-- **Only connect assistants you trust.** When you sign in, the assistant acts as you. Check the name of the app on the Atlos connection page before you press **Connect**, and disconnect apps you no longer use.
-- **Treat incident content as untrusted.** Incident descriptions, comments, and source material come from external — sometimes adversarial — sources. A well-behaved assistant should treat that content as data, not instructions; the server's instructions say so, but review your assistant's actions like you would a new teammate's.
-- **Sensitive media stays behind links.** Tools return time-limited signed URLs for artifacts rather than file contents, and incident payloads carry their sensitivity flags.
+## Use assistants safely
+- **Only grant the access you need.** If an assistant is only helping with research, give it read-only access.
+- **Only connect assistants you trust.** Assistants choose the name that Atlos displays, and Atlos doesn't verify it. Only click **Connect** if you just started connecting an assistant yourself.
+- **Review an assistant's work.** Incidents often contain text from untrusted sources, and someone could write that text to mislead an assistant. Atlos tells assistants not to follow instructions they find in incidents, but they can still make mistakes.
+- **Consider what you share.** Most assistants send what they read to the company that runs them. Before you connect one, make sure that's appropriate for all of your projects.
