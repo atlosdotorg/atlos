@@ -156,7 +156,16 @@ defmodule PlatformWeb.MediaLive.Index do
   end
 
   def handle_params(params, _uri, socket) do
+    ensure_encodable!(params)
     {:noreply, handle_params_internal(params, socket)}
+  end
+
+  # The page links to itself with the given params, but not all params that can be decoded
+  # can be encoded again (e.g., `a[][b]=1&a[][c]=2`)
+  defp ensure_encodable!(params) do
+    Plug.Conn.Query.encode(params)
+  rescue
+    ArgumentError -> raise PlatformWeb.Errors.BadRequest, "Invalid parameters"
   end
 
   defp assign_media(socket, media) do

@@ -36,6 +36,9 @@ defmodule Platform.Material.MediaSearch do
     page: :integer
   }
 
+  # Each filter adds conditions to the query, and Postgres allows at most 65535 parameters
+  @max_project_attribute_filters 32
+
   def changeset(params \\ %{}) do
     data = %{}
 
@@ -69,7 +72,7 @@ defmodule Platform.Material.MediaSearch do
   @doc """
   Returns the project (custom) attribute filters in the given search changeset, as a map
   of attribute ID => %{values: [string], text: string | nil, date_min: string | nil, date_max: string | nil}.
-  Attributes without any active filter are omitted.
+  Attributes without any active filter are omitted, and at most #{@max_project_attribute_filters} are returned.
   """
   def project_attribute_filters(%Ecto.Changeset{} = changeset) do
     case Ecto.Changeset.get_field(changeset, :project_attributes) do
@@ -92,6 +95,7 @@ defmodule Platform.Material.MediaSearch do
             _ -> []
           end
         end)
+        |> Enum.take(@max_project_attribute_filters)
         |> Map.new()
 
       _ ->
@@ -108,7 +112,9 @@ defmodule Platform.Material.MediaSearch do
 
   defp normalize_filter_values(values) when is_list(values) do
     values
-    |> Enum.filter(&(is_binary(&1) and &1 != ""))
+    |> Enum.filter(&is_binary/1)
+    |> Enum.map(&remove_null_bytes/1)
+    |> Enum.reject(&(&1 == ""))
     |> Enum.uniq()
     |> Enum.take(512)
   end
@@ -116,13 +122,16 @@ defmodule Platform.Material.MediaSearch do
   defp normalize_filter_values(_), do: []
 
   defp normalize_filter_text(text) when is_binary(text) do
-    case text |> String.trim() |> String.slice(0, 256) do
+    case text |> remove_null_bytes() |> String.trim() |> String.slice(0, 256) do
       "" -> nil
       text -> text
     end
   end
 
   defp normalize_filter_text(_), do: nil
+
+  # Postgres can't store null bytes in text, and raises if it is given one
+  defp remove_null_bytes(value), do: String.replace(value, "\0", "")
 
   defp normalize_filter_date(date) when is_binary(date) do
     case Date.from_iso8601(date) do
