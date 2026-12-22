@@ -1628,8 +1628,12 @@ defmodule PlatformWeb.Components do
           aria-haspopup="true"
           x-on:click="open = !open; $nextTick(() => { shift = Math.max(0, 8 - ($el.closest('article').getBoundingClientRect().right - $refs.menu.offsetWidth)) })"
         >
-          <span><%= if @is_active, do: "#{@label}:", else: @label %></span>
-          <span :if={@is_active} class="font-medium max-w-[12rem] truncate"><%= @summary %></span>
+          <span class="max-w-[8rem] sm:max-w-[12rem] truncate">
+            <%= if @is_active, do: "#{@label}:", else: @label %>
+          </span>
+          <span :if={@is_active} class="font-medium max-w-[8rem] sm:max-w-[12rem] truncate">
+            <%= @summary %>
+          </span>
           <svg class="h-5 w-5 opacity-75" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
             <path
               fill-rule="evenodd"
@@ -1645,7 +1649,7 @@ defmodule PlatformWeb.Components do
             data-phx-link-state="push"
             class="flex items-center px-1.5 border-l border-white/30 rounded-r-lg hover:bg-urge-600"
             x-on:click={"added = added.filter(id => id !== '#{@attr.name}')"}
-            data-tooltip={"Remove #{@label} filter"}
+            data-tooltip="Remove filter"
           >
             <Heroicons.x_mark mini class="h-4 w-4" />
             <span class="sr-only">Remove <%= @label %> filter</span>
