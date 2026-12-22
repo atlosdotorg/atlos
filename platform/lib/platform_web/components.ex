@@ -1427,51 +1427,76 @@ defmodule PlatformWeb.Components do
     """
   end
 
-  def attr_display_compact(assigns) do
-    attr = Map.get(assigns, :attr)
+  # A single value (and the values of its child attributes) in the incident table.
+  #
+  # The table shows thousands of these, so the markup is as small as possible: the styles are in
+  # `.table-value`, and there is no whitespace between elements unless it's visible. (That's also why
+  # these templates aren't formatted.)
+  def attr_display_compact(%{attr: attr, media: media} = assigns) do
+    children =
+      for child <- Attribute.get_children(attr.name, project: media.project),
+          value = Material.get_attribute_value(media, child),
+          value not in [nil, [], ""],
+          do: {child, value}
 
     assigns =
-      assign(
-        assigns,
-        :children,
-        Attribute.get_children(attr.name, project: assigns.media.project)
-      )
-      |> assign_new(:truncate, fn -> true end)
-      |> assign(:attr_value, Material.get_attribute_value(assigns.media, attr))
+      assign(assigns, children: children, value: Material.get_attribute_value(media, attr))
 
     ~H"""
-    <div class="inline">
-      <div class="inline-flex flex-wrap text-xs">
-        <div class="break-word max-w-full text-ellipsis">
-          <.attr_entry
-            color={true}
-            compact={@truncate}
-            name={@attr.name}
-            project={@media.project}
-            value={@attr_value}
-            membership={@membership}
-            current_user={@current_user}
-            media={@media}
-          />
-          <%= for child <- @children do %>
-            <% value = Material.get_attribute_value(@media, child) %>
-            <.attr_entry
-              :if={not is_nil(value) and value != [] and value != ""}
-              color={true}
-              compact={@truncate}
-              name={child.name}
-              value={value}
-              project={@media.project}
-              label={child.label}
-              membership={@membership}
-              current_user={@current_user}
-              media={@media}
-            />
-          <% end %>
-        </div>
-      </div>
-    </div>
+    <div class="table-value" phx-no-format><.attr_entry_compact attr={@attr} value={@value} label="" media={@media} membership={@membership} current_user={@current_user} /><%= for {child, value} <- @children do %> <.attr_entry_compact attr={child} value={value} label={child.label} media={@media} membership={@membership} current_user={@current_user} /><% end %></div>
     """
+  end
+
+  defp attr_entry_compact(%{attr: attr, value: value} = assigns) do
+    can_view =
+      assigns.membership == :ignore or
+        Permissions.can_view_attribute?(
+          assigns.current_user,
+          assigns.media,
+          attr,
+          assigns.membership
+        )
+
+    cond do
+      can_view and value in [nil, [], ""] ->
+        ~H"""
+        <span class="text-neutral-400" phx-no-format>&mdash;</span>
+        """
+
+      can_view and attr.type == :text ->
+        ~H"""
+        <span phx-no-format><div class="prose prose-sm"><.attr_label :if={@label != ""} label={@label} /><%= raw(@value |> String.replace("\n", "") |> Utils.truncate(80) |> Utils.render_markdown()) %></div></span>
+        """
+
+      can_view and attr.type in [:select, :multi_select] ->
+        values = if attr.type == :multi_select, do: value, else: [value]
+
+        assigns =
+          assign(assigns,
+            item: hd(values),
+            others: length(values) - 1,
+            tone: Attribute.attr_color(attr.name, value)
+          )
+
+        ~H"""
+        <span phx-no-format><div class={"chip " <> @tone}><.attribute_icon :if={@attr.name in [:status, :sensitive]} name={@attr.name} type={:solid} value={@item} class="h-4 w-4 shrink-0 opacity-50" /><.attr_label :if={@label != ""} label={@label} /><span><%= @item %></span></div><div :if={@others > 0} class="text-xs mt-1 text-neutral-500">+ <%= @others %></div></span>
+        """
+
+      true ->
+        ~H"""
+        <.attr_entry
+          color={true}
+          compact={true}
+          name={@attr.name}
+          project={@media.project}
+          value={@value}
+          label={@label}
+          membership={@membership}
+          current_user={@current_user}
+          media={@media}
+        />
+        """
+    end
   end
 
   def attr_filter(assigns) do

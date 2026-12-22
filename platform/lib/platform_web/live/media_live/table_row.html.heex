@@ -100,23 +100,13 @@
   </td>
   <%= for {attr, _group} <- @attributes_with_groups do %>
     <td
-      class="border-b cursor-pointer p-0"
+      class="table-cell-value"
       phx-click="edit_attribute"
       phx-value-attribute={attr.name}
       phx-value-media-id={@media.id}
       id={"table-row-" <> @media.slug <> "-" <> to_string(attr.name)}
-    >
-      <div class="text-sm text-gray-900 px-4 overflow-hidden h-6 max-w-[36rem] truncate">
-        <.attr_display_compact
-          color={true}
-          truncate={true}
-          attr={attr}
-          media={@media}
-          current_user={@current_user}
-          membership={@membership}
-        />
-      </div>
-    </td>
+      phx-no-format
+    ><.attr_display_compact attr={attr} media={@media} current_user={@current_user} membership={@membership} /></td>
   <% end %>
   <%= for idx <- 0..@source_cols do %>
     <td

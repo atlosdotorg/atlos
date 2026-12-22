@@ -33,6 +33,30 @@
     top: 0;
   }
 
+  /* Values in the incident table. There are thousands of these on a page, so we keep their HTML small. */
+  .table-cell-value {
+    @apply border-b cursor-pointer p-0;
+  }
+
+  .table-value {
+    @apply text-sm text-gray-900 px-4 overflow-hidden h-6 max-w-[36rem] truncate;
+  }
+
+  .table-value > span {
+    @apply inline-flex gap-1 max-w-full text-xs;
+  }
+
+  .table-value .chip {
+    @apply flex items-center gap-1 self-start break-all;
+  }
+
+  .table-value .prose {
+    @apply inline-block my-px;
+    overflow-wrap: break-word;
+    word-break: break-word;
+    hyphens: auto;
+  }
+
   .word-breaks {
     overflow-wrap: break-word;
     word-wrap: break-word;

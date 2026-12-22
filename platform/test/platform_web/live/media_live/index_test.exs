@@ -31,6 +31,79 @@ defmodule PlatformWeb.MediaLive.IndexTest do
     assert has_element?(view, "#table-row-#{other.slug}-description strong", "bold")
   end
 
+  test "table view shows every type of value, including decorators", context do
+    %{conn: conn, media: media} = context
+    select = Ecto.UUID.generate()
+    multi = Ecto.UUID.generate()
+    decorator = Ecto.UUID.generate()
+
+    project = Platform.Projects.get_project!(media.project_id)
+
+    {:ok, _} =
+      Platform.Projects.update_project(project, %{
+        "attributes" => [
+          %{
+            "id" => select,
+            "name" => "Select",
+            "type" => "select",
+            "options_json" => ~s(["<One>", "Two"])
+          },
+          %{
+            "id" => multi,
+            "name" => "Multi",
+            "type" => "multi_select",
+            "options_json" => ~s(["A", "B", "C"])
+          },
+          %{
+            "id" => decorator,
+            "name" => "Confidence",
+            "type" => "select",
+            "options_json" => ~s(["High", "Low"]),
+            "decorator_for" => select
+          }
+        ]
+      })
+
+    # Projects are cached for a few seconds
+    Memoize.invalidate(Platform.Projects)
+
+    value = &%{id: &1, project_id: media.project_id, value: &2}
+
+    %{media | project_attributes: []}
+    |> Ecto.Changeset.change(
+      attr_status: "In Progress",
+      attr_sensitive: ["Graphic Violence"],
+      attr_geolocation: %Geo.Point{coordinates: {30.5, 50.25}, srid: 4326},
+      attr_date: ~D[2024-03-02]
+    )
+    |> Ecto.Changeset.put_embed(:project_attributes, [
+      value.(select, "<One>"),
+      value.(multi, ["A", "B", "C"]),
+      value.(decorator, "High")
+    ])
+    |> Platform.Repo.update!()
+
+    {:ok, view, _html} = live(conn, "/incidents?display=table&project_id=#{media.project_id}")
+
+    text = fn name ->
+      view
+      |> element("#table-row-#{media.slug}-#{name}")
+      |> render()
+      |> Floki.parse_fragment!()
+      |> Floki.text(sep: " ")
+      |> String.split()
+      |> Enum.join(" ")
+    end
+
+    assert text.(select) == "<One> Confidence: High"
+    assert text.(multi) == "A + 2"
+    assert text.("status") == "In Progress"
+    assert text.("sensitive") == "Graphic Violence"
+    assert text.("geolocation") =~ "50.25"
+    assert text.("date") == "02 March 2024"
+    assert text.("tags") == "—"
+  end
+
   test "opens the editor when a cell in the table is clicked", %{conn: conn, media: media} do
     {:ok, view, _html} = live(conn, "/incidents?display=table&project_id=#{media.project_id}")
 
