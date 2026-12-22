@@ -36,7 +36,11 @@ defmodule PlatformWeb.MediaLive.PaginatedMediaList do
 
     query
     |> Material.MediaSearch.filter_viewable(socket.assigns.current_user)
-    |> Material.query_media_paginated(Keyword.merge(pagination_options, pagination_opts))
+    |> Material.query_media_paginated(
+      pagination_options
+      |> Keyword.merge(pagination_opts)
+      |> Keyword.merge(preload_updates: false, include_total_count: false)
+    )
   end
 
   def render(assigns) do

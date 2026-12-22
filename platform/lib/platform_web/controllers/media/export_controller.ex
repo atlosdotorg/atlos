@@ -11,7 +11,35 @@ defmodule PlatformWeb.ExportController do
   alias Platform.Projects
   alias Platform.Utils
 
-  defp format_media(%Material.Media{} = media, fields, user) do
+  # Which columns the project's incidents have. This is the same for all of the project's incidents,
+  # and there can be many thousands of them, so we only determine it once per project.
+  defp project_columns(project, fields_excluding_custom) do
+    custom_attributes =
+      Attribute.attributes(project: project)
+      |> Enum.filter(&(&1.schema_field == :project_attributes))
+      |> Enum.map(&{Attribute.standardized_label(&1, project: project), &1})
+
+    custom_names = Enum.map(custom_attributes, fn {label, _} -> format_field_name(label) end)
+    allowed_names = MapSet.new(Enum.map(fields_excluding_custom, &to_string/1) ++ custom_names)
+
+    core_fields =
+      for key <- %Media{} |> Map.from_struct() |> Map.keys(),
+          attr = Attribute.get_attribute_by_schema_field(key, project: project),
+          name = key |> to_string() |> String.replace_prefix("attr_", ""),
+          MapSet.member?(allowed_names, name),
+          do: {key, name, attr}
+
+    %{
+      core_fields: core_fields,
+      custom_attributes: custom_attributes,
+      custom_names: custom_names
+    }
+  end
+
+  defp format_media(%Material.Media{} = media, columns, user) do
+    # Finds custom attribute values by ID, since projects can have a large number of attributes
+    custom_values = Enum.group_by(media.project_attributes, & &1.id)
+
     {lon, lat} =
       if is_nil(media.attr_geolocation) do
         {nil, nil}
@@ -19,70 +47,50 @@ defmodule PlatformWeb.ExportController do
         media.attr_geolocation.coordinates
       end
 
-    custom_attributes =
-      Attribute.attributes(project: media.project)
-      |> Enum.filter(&(&1.schema_field == :project_attributes))
-      |> Enum.filter(&Permissions.can_view_attribute?(user, media, &1))
+    base_fields = [
+      {"slug", media.slug},
+      {"inserted_at", media.inserted_at},
+      {"updated_at", media.updated_at},
+      {"latitude", lat},
+      {"longitude", lon}
+    ]
 
-    field_list =
-      (media
-       |> Map.put(:latitude, lat)
-       |> Map.put(:longitude, lon)
-       |> Map.put(:project, media.project.name)
-       |> Map.to_list()
-       |> Enum.filter(fn {k, _v} ->
-         attr = Attribute.get_attribute_by_schema_field(k, project: media.project)
+    core_fields =
+      for {key, name, attr} <- columns.core_fields,
+          Permissions.can_view_attribute?(user, media, attr),
+          do: {name, Map.get(media, key)}
 
-         (not is_nil(attr) and Permissions.can_view_attribute?(user, media, attr)) or
-           Enum.member?([:slug, :inserted_at, :updated_at, :latitude, :longitude], k)
-       end)
-       |> Enum.map(fn {k, v} ->
-         name = k |> to_string()
+    custom_fields =
+      for {label, attr} <- columns.custom_attributes,
+          Permissions.can_view_attribute?(user, media, attr) do
+        value =
+          Material.get_attribute_value(
+            %{media | project_attributes: Map.get(custom_values, attr.name, [])},
+            attr,
+            format_dates: true
+          )
 
-         if String.starts_with?(name, "attr_") do
-           {String.slice(name, 5..String.length(name)) |> String.to_existing_atom(), v}
-         else
-           {k, v}
-         end
-       end)) ++
-        (custom_attributes
-         |> Enum.map(fn attr ->
-           {Platform.Material.Attribute.standardized_label(attr, project: media.project),
-            Material.get_attribute_value(media, attr, format_dates: true)}
-         end)) ++
-        (media.versions
-         |> Enum.filter(&(&1.visibility == :visible))
-         |> Enum.with_index(1)
-         |> Enum.map(fn {item, idx} -> {"source_" <> to_string(idx), item.source_url} end))
+        {format_field_name(label), value}
+      end
 
-    custom_attribute_names =
-      custom_attributes
-      |> Enum.map(fn x ->
-        Platform.Material.Attribute.standardized_label(x, project: media.project)
-      end)
+    sources =
+      media.versions
+      |> Enum.filter(&(&1.visibility == :visible))
+      |> Enum.with_index(1)
+      |> Enum.map(fn {item, idx} -> {"source_" <> to_string(idx), item.source_url} end)
 
-    allowed_field_names = Enum.map(fields ++ custom_attribute_names, &to_string/1)
-
-    {field_list
-     |> Enum.filter(fn {k, _v} ->
-       Enum.member?(allowed_field_names, to_string(k))
-     end)
-     |> Map.new(fn {k, v} ->
-       {format_field_name(k),
-        case v do
-          # Match lists of structs that contain a user field and format them
-          # into comma-separated usernames (this is used, e.g., for assignees)
-          [%{user: %Platform.Accounts.User{}} | _] ->
-            v |> Enum.map(fn %{user: user} -> user.username end) |> Enum.join(", ")
-
-          [_ | _] ->
-            Enum.join(v, ", ")
-
-          _ ->
-            v
-        end}
-     end), custom_attribute_names |> Enum.map(&format_field_name/1)}
+    Map.new(base_fields ++ core_fields ++ custom_fields ++ sources, fn {name, value} ->
+      {name, format_value(value)}
+    end)
   end
+
+  # Match lists of structs that contain a user field and format them
+  # into comma-separated usernames (this is used, e.g., for assignees)
+  defp format_value([%{user: %Platform.Accounts.User{}} | _] = value),
+    do: value |> Enum.map(fn %{user: user} -> user.username end) |> Enum.join(", ")
+
+  defp format_value([_ | _] = value), do: Enum.join(value, ", ")
+  defp format_value(value), do: value
 
   defp format_field_name(name) do
     name
@@ -93,20 +101,13 @@ defmodule PlatformWeb.ExportController do
     c = MediaSearch.changeset(params)
     {full_query, _} = MediaSearch.search_query(c)
     final_query = MediaSearch.filter_viewable(full_query, conn.assigns.current_user)
-    results = Material.query_media(final_query, for_user: conn.assigns.current_user)
+    user = conn.assigns.current_user
 
-    max_num_versions =
-      Enum.max(
-        results
-        |> Enum.map(fn media ->
-          length(media.versions |> Enum.filter(&(&1.visibility == :visible)))
-        end),
-        fn -> 0 end
-      )
-
-    Temp.track!()
-    path = Temp.path!(suffix: "atlos-export.csv")
-    file = File.open!(path, [:write, :utf8])
+    # We need to know all of the columns before we can write the first row. We determine them up
+    # front, so that we don't need to hold the full contents of all of the incidents in memory.
+    ids = Material.query_media_and_project_ids(final_query, for_user: user)
+    media_ids = Enum.map(ids, &elem(&1, 0))
+    max_num_versions = Material.max_visible_media_versions(media_ids)
 
     fields_excluding_custom =
       [:slug, :inserted_at, :updated_at, :latitude, :longitude] ++
@@ -119,21 +120,30 @@ defmodule PlatformWeb.ExportController do
         field in [:geolocation]
       end)
 
-    formatted =
-      Enum.map(results, &format_media(&1, fields_excluding_custom, conn.assigns.current_user))
+    project_ids = ids |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
 
-    media = formatted |> Enum.map(fn {media, _} -> media end)
+    columns =
+      Map.new(project_ids, fn id ->
+        {id, project_columns(Projects.get_project!(id), fields_excluding_custom)}
+      end)
 
     custom_attribute_names =
-      formatted |> Enum.map(fn {_, fields} -> fields end) |> List.flatten() |> Enum.uniq()
+      project_ids |> Enum.flat_map(&columns[&1].custom_names) |> Enum.uniq()
 
-    media
+    Temp.track!()
+    path = Temp.path!(suffix: "atlos-export.csv")
+    file = File.open!(path, [:write, :raw, :delayed_write])
+
+    media_ids
+    |> Material.stream_media_by_ids(for_user: user, preload_updates: false)
+    # In case an incident was moved to another project just now
+    |> Stream.filter(&is_map_key(columns, &1.project_id))
+    |> Stream.map(&format_media(&1, columns[&1.project_id], user))
     |> CSV.encode(
-      headers:
-        (fields_excluding_custom ++ custom_attribute_names) |> Enum.map(&format_field_name/1),
+      headers: Enum.map(fields_excluding_custom, &format_field_name/1) ++ custom_attribute_names,
       escape_formulas: true
     )
-    |> Enum.each(&IO.write(file, &1))
+    |> Enum.each(&IO.binwrite(file, &1))
 
     :ok = File.close(file)
 
@@ -178,12 +188,19 @@ defmodule PlatformWeb.ExportController do
 
     results =
       Stream.concat([
-        Material.query_media(final_query, for_user: conn.assigns.current_user)
+        final_query
+        |> Material.query_media_and_project_ids(for_user: conn.assigns.current_user)
+        |> Enum.map(&elem(&1, 0))
+        |> Material.stream_media_by_ids(for_user: conn.assigns.current_user)
+        |> Stream.chunk_every(100)
+        |> Stream.flat_map(&Material.preencode_projects/1)
         |> Stream.flat_map(fn media ->
           media_slug = Media.slug_to_display(media)
           Logger.debug("Checking media #{media_slug}")
 
           media.versions
+          # Permission checks need the version's media, and would otherwise load it separately
+          |> Stream.map(&%{&1 | media: media})
           |> Stream.filter(&Permissions.can_view_media_version?(conn.assigns.current_user, &1))
           |> Stream.flat_map(fn version ->
             Logger.debug("Checking version #{media_slug}/#{version.scoped_id}")
@@ -233,13 +250,15 @@ defmodule PlatformWeb.ExportController do
     # Not sure what chunk size to choose
     results
     |> Stream.chunk_every(256)
-    |> Stream.map(fn chn ->
+    |> Enum.reduce_while(conn, fn chn, conn ->
       Logger.debug("Sending chunk of size #{Enum.count(chn)}")
-      conn |> chunk(chn)
-    end)
-    |> Stream.run()
 
-    conn
+      case chunk(conn, chn) do
+        {:ok, conn} -> {:cont, conn}
+        # The client is gone, so there's no point in preparing the rest of the export
+        {:error, _reason} -> {:halt, conn}
+      end
+    end)
   end
 
   def create_backup_codes_export(conn, %{"token" => tok}) do

@@ -24,7 +24,18 @@ defmodule Platform.Projects.Project do
     # Computed tsvector field "searchable"; we tell Ecto it's an array of maps so we can use it in queries
     field(:searchable, {:array, :map}, load_in_query: false)
 
+    # This project's JSON representation, if it has been computed already (see `preencode/1`)
+    field(:encoded, :any, virtual: true, redact: true)
+
     timestamps()
+  end
+
+  @doc """
+  Computes the JSON representation of the project ahead of time, so that it isn't computed again
+  every time the resulting struct is encoded. Don't modify the returned struct.
+  """
+  def preencode(%__MODULE__{} = project) do
+    %{project | encoded: Jason.encode_to_iodata!(%{project | encoded: nil})}
   end
 
   @doc false
@@ -46,9 +57,7 @@ defmodule Platform.Projects.Project do
       |> put_change(:code, String.upcase(Ecto.Changeset.get_field(changeset, :code) || ""))
     end)
     |> validate_length(:code, min: 1, max: 5)
-    |> validate_format(:code, ~r/^[a-zA-Z0-9]+$/,
-      message: "must only contain letters and numbers"
-    )
+    |> validate_format(:code, ~r/^[a-zA-Z0-9]+$/, message: "must only contain letters and numbers")
     |> validate_length(:name, min: 1, max: 40)
     |> validate_length(:description, min: 0, max: 1000)
     |> validate_format(:color, ~r/^#[0-9a-fA-F]{6}$/)
@@ -63,6 +72,8 @@ defmodule Platform.Projects.Project do
 end
 
 defimpl Jason.Encoder, for: Platform.Projects.Project do
+  def encode(%{encoded: encoded}, _opts) when not is_nil(encoded), do: encoded
+
   def encode(value, opts) do
     Jason.Encode.map(
       Map.take(value, [

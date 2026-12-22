@@ -3,22 +3,26 @@ defmodule PlatformWeb.MediaLive.SubscribeButton do
   alias Platform.Accounts
   alias Platform.Material
 
-  def update(
-        %{media: %Material.Media{} = media, current_user: %Accounts.User{} = user} = assigns,
-        socket
-      ) do
-    {:ok,
-     socket
-     |> assign(assigns)
-     |> assign(:subscription, Material.get_subscription(media, user))
-     |> assign(:count, Material.total_subscribed!(media))
-     |> assign_new(:subscribed_label, fn -> "Subscribed" end)
-     |> assign_new(:not_subscribed_label, fn -> "Subscribe" end)
-     |> assign_new(:show_icon, fn -> true end)
-     |> assign_new(:js_on_subscribe, fn -> "" end)
-     |> assign_new(:js_on_unsubscribe, fn -> "" end)
-     |> assign_new(:subscribed_classes, fn -> "" end)
-     |> assign_new(:not_subscribed_classes, fn -> "" end)}
+  # Lists can render dozens of these buttons at once, so we load the data for all of them together
+  def update_many([{%{current_user: %Accounts.User{} = user}, _} | _] = assigns_sockets) do
+    media_ids = Enum.map(assigns_sockets, fn {%{media: %Material.Media{id: id}}, _} -> id end)
+
+    subscriptions = Material.get_subscriptions(media_ids, user)
+    counts = Material.count_subscriptions(media_ids)
+
+    Enum.map(assigns_sockets, fn {%{media: media} = assigns, socket} ->
+      socket
+      |> assign(assigns)
+      |> assign(:subscription, subscriptions[media.id])
+      |> assign(:count, Map.get(counts, media.id, 0))
+      |> assign_new(:subscribed_label, fn -> "Subscribed" end)
+      |> assign_new(:not_subscribed_label, fn -> "Subscribe" end)
+      |> assign_new(:show_icon, fn -> true end)
+      |> assign_new(:js_on_subscribe, fn -> "" end)
+      |> assign_new(:js_on_unsubscribe, fn -> "" end)
+      |> assign_new(:subscribed_classes, fn -> "" end)
+      |> assign_new(:not_subscribed_classes, fn -> "" end)
+    end)
   end
 
   def handle_event("subscribe", _input, socket) do

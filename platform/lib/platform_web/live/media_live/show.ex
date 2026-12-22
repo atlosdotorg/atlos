@@ -78,7 +78,11 @@ defmodule PlatformWeb.MediaLive.Show do
       )
       |> assign(
         :media_versions,
-        media.versions |> filter_viewable_versions(socket.assigns.current_user) |> sort_by_date()
+        media.versions
+        # Permission checks need the version's media, and would otherwise load it separately
+        |> Enum.map(&%{&1 | media: media})
+        |> filter_viewable_versions(socket.assigns.current_user)
+        |> sort_by_date()
       )
       |> assign(:active_project, media.project)
       |> assign(:updates, media.updates |> Enum.sort_by(& &1.inserted_at, {:asc, NaiveDateTime}))

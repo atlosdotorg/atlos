@@ -104,6 +104,52 @@ defmodule Platform.Material do
   end
 
   @doc """
+  Lists the `{media_id, project_id}` pairs of the media that `query_media/2` would return, in the same order.
+  """
+  def query_media_and_project_ids(query \\ Media, opts \\ []) do
+    _query_media(query, Keyword.put(opts, :hydrate, false))
+    |> exclude(:select)
+    |> select([m], {m.id, m.project_id})
+    |> Repo.all()
+  end
+
+  @doc """
+  Lazily loads the media with the given IDs (in order), a batch at a time, so that callers can
+  process a very large number of incidents without holding all of them in memory. Accepts the same
+  options as `query_media/2`. Media that no longer match the options are skipped.
+  """
+  def stream_media_by_ids(ids, opts \\ []) do
+    ids
+    |> Stream.chunk_every(100)
+    |> Stream.flat_map(fn batch ->
+      media =
+        from(m in Media, where: m.id in ^batch)
+        |> query_media(opts)
+        |> Map.new(&{&1.id, &1})
+
+      for id <- batch, item = media[id], do: item
+    end)
+  end
+
+  @doc """
+  Encodes the projects of the given media to JSON ahead of time. The JSON representation of an
+  incident includes its whole project, which would otherwise be encoded again for every incident.
+  """
+  def preencode_projects(media) when is_list(media) do
+    {media, _} =
+      Enum.map_reduce(media, %{}, fn
+        %Media{project: %Project{id: id} = project} = item, encoded ->
+          encoded = Map.put_new_lazy(encoded, id, fn -> Project.preencode(project) end)
+          {%{item | project: encoded[id]}, encoded}
+
+        item, encoded ->
+          {item, encoded}
+      end)
+
+    media
+  end
+
+  @doc """
   Query the list of media, paginated. Will preload the versions and updates. Behavior otherwise the same as query_media/1.
   """
   def query_media_paginated(query \\ Media, opts \\ []) do
@@ -507,9 +553,14 @@ defmodule Platform.Material do
     end
   end
 
-  def get_full_media_by_slug(slug) do
+  @doc """
+  Gets the media with the given slug, without any of its associations.
+  """
+  def get_media_by_slug(slug), do: Repo.get_by(Media, slug: get_raw_slug(slug))
+
+  def get_full_media_by_slug(slug, opts \\ []) do
     Media
-    |> hydrate_media_query()
+    |> hydrate_media_query(opts)
     |> Repo.get_by(slug: get_raw_slug(slug))
     |> link_updates_to_media()
   end
@@ -682,13 +733,14 @@ defmodule Platform.Material do
   end
 
   @doc """
-  Query the list of media versions, paginated. Will preload the associated media.
+  Query the list of media versions, paginated. Will preload the associated media, unless the
+  `:preload_media` option is false.
   """
   def query_media_versions_paginated(query \\ MediaVersion, opts \\ []) do
     applied_options = Keyword.merge([limit: 50], opts)
 
     query
-    |> preload(:media)
+    |> then(fn q -> if Keyword.get(opts, :preload_media, true), do: preload(q, :media), else: q end)
     # Fallback for null/equal values
     |> order_by(desc: :id)
     |> Repo.paginate(applied_options)
@@ -725,6 +777,20 @@ defmodule Platform.Material do
       :timer.sleep(500)
       PubSub.broadcast(Platform.PubSub, pubsub_topic_for_media(media_id), {:media_updated})
     end)
+  end
+
+  @doc """
+  Returns the largest number of visible media versions that any of the given media has.
+  """
+  def max_visible_media_versions(media_ids) do
+    counts =
+      from(v in MediaVersion,
+        where: v.media_id in ^media_ids and v.visibility == :visible,
+        group_by: v.media_id,
+        select: %{count: count()}
+      )
+
+    Repo.one(from(c in subquery(counts), select: max(c.count))) || 0
   end
 
   @doc """
@@ -1490,6 +1556,29 @@ defmodule Platform.Material do
       )
 
     count
+  end
+
+  @doc """
+  Loads the user's subscriptions to the given media, as a map from media ID to subscription.
+  """
+  def get_subscriptions(media_ids, %User{} = user) do
+    from(s in MediaSubscription, where: s.media_id in ^media_ids and s.user_id == ^user.id)
+    |> Repo.all()
+    |> Map.new(&{&1.media_id, &1})
+  end
+
+  @doc """
+  Counts the subscribers of the given media, as a map from media ID to count. Media without
+  subscribers are omitted.
+  """
+  def count_subscriptions(media_ids) do
+    from(s in MediaSubscription,
+      where: s.media_id in ^media_ids,
+      group_by: s.media_id,
+      select: {s.media_id, count()}
+    )
+    |> Repo.all()
+    |> Map.new()
   end
 
   def total_media_in_project!(%Projects.Project{} = project) do
