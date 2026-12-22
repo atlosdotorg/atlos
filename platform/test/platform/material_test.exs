@@ -363,6 +363,294 @@ defmodule Platform.MaterialTest do
                "this is earlier"
     end
 
+    test "query_media/1 filters by project (custom) attributes" do
+      {:ok, project} =
+        Platform.Projects.create_project(%{code: "CSTM", name: "Custom"}, nil,
+          default_attributes: [
+            %Platform.Projects.ProjectAttribute{
+              name: "Kind",
+              type: :select,
+              options: ["Alpha", "Beta"]
+            },
+            %Platform.Projects.ProjectAttribute{
+              name: "Weapons",
+              type: :multi_select,
+              options: ["Rifle", "Drone", "Tank"]
+            },
+            %Platform.Projects.ProjectAttribute{name: "Notes", type: :text},
+            %Platform.Projects.ProjectAttribute{name: "Seen", type: :date}
+          ]
+        )
+
+      attrs = Platform.Projects.get_project_attributes(project)
+
+      [kind, weapons, notes, seen] =
+        Enum.map(["Kind", "Weapons", "Notes", "Seen"], fn label ->
+          Enum.find(attrs, &(&1.label == label))
+        end)
+
+      set = fn media, attr, value ->
+        {:ok, media} =
+          Material.update_media_attribute(media, attr, %{
+            "project_attributes" => %{"0" => %{"id" => attr.name, "value" => value}}
+          })
+
+        media
+      end
+
+      m1 =
+        media_fixture(%{project_id: project.id})
+        |> set.(kind, "Alpha")
+        |> set.(weapons, ["Rifle", "Drone"])
+        |> set.(notes, "Seen near the 100% river_bank")
+        |> set.(seen, "2024-03-05")
+
+      m2 =
+        media_fixture(%{project_id: project.id})
+        |> set.(kind, "Beta")
+        |> set.(weapons, ["Tank"])
+        |> set.(seen, "2024-06-01")
+
+      m3 = media_fixture(%{project_id: project.id})
+
+      search = fn filters ->
+        {query, _} =
+          Material.MediaSearch.search_query(
+            Material.MediaSearch.changeset(%{
+              "project_id" => project.id,
+              "project_attributes" => filters
+            })
+          )
+
+        Material.query_media(query) |> Enum.map(& &1.id) |> Enum.sort()
+      end
+
+      ids = fn media -> media |> Enum.map(& &1.id) |> Enum.sort() end
+
+      assert search.(%{}) == ids.([m1, m2, m3])
+      assert search.(%{kind.name => %{"values" => ["Alpha"]}}) == ids.([m1])
+      assert search.(%{kind.name => %{"values" => ["Alpha", "Beta"]}}) == ids.([m1, m2])
+      assert search.(%{kind.name => %{"values" => ["[Unset]"]}}) == ids.([m3])
+      assert search.(%{kind.name => %{"values" => ["Beta", "[Unset]"]}}) == ids.([m2, m3])
+      assert search.(%{weapons.name => %{"values" => ["Drone"]}}) == ids.([m1])
+      assert search.(%{weapons.name => %{"values" => ["Drone", "Tank"]}}) == ids.([m1, m2])
+      assert search.(%{weapons.name => %{"values" => ["[Unset]"]}}) == ids.([m3])
+      assert search.(%{notes.name => %{"text" => "river"}}) == ids.([m1])
+      assert search.(%{notes.name => %{"text" => "100%"}}) == ids.([m1])
+      assert search.(%{notes.name => %{"text" => "%"}}) == ids.([m1])
+      assert search.(%{notes.name => %{"text" => "the_100"}}) == []
+      assert search.(%{notes.name => %{"text" => "  "}}) == ids.([m1, m2, m3])
+      assert search.(%{seen.name => %{"date_min" => "2024-04-01"}}) == ids.([m2])
+      assert search.(%{seen.name => %{"date_max" => "2024-04-01"}}) == ids.([m1])
+
+      assert search.(%{seen.name => %{"date_min" => "2024-01-01", "date_max" => "2024-12-31"}}) ==
+               ids.([m1, m2])
+
+      # Filters on different attributes are combined
+      assert search.(%{
+               kind.name => %{"values" => ["Alpha", "Beta"]},
+               weapons.name => %{"values" => ["Tank"]}
+             }) == ids.([m2])
+
+      # Invalid filters are ignored
+      assert search.(%{"not-a-uuid" => %{"values" => ["Alpha"]}}) == ids.([m1, m2, m3])
+      assert search.(%{seen.name => %{"date_min" => "garbage"}}) == ids.([m1, m2, m3])
+
+      # Cleared values and missing attribute data count as unset
+      m4 =
+        media_fixture(%{project_id: project.id})
+        |> set.(weapons, ["Tank"])
+        |> set.(weapons, [])
+        |> set.(notes, "")
+
+      m5 = media_fixture(%{project_id: project.id})
+
+      {1, _} =
+        Repo.update_all(from(m in Material.Media, where: m.id == ^m5.id),
+          set: [project_attributes: nil]
+        )
+
+      assert search.(%{weapons.name => %{"values" => ["[Unset]"]}}) == ids.([m3, m4, m5])
+      assert search.(%{notes.name => %{"values" => ["[Unset]"]}}) == ids.([m2, m3, m4, m5])
+      assert search.(%{weapons.name => %{"values" => ["Tank"]}}) == ids.([m2])
+      assert search.(%{notes.name => %{"text" => "river"}}) == ids.([m1])
+      assert search.(%{seen.name => %{"date_min" => "2000-01-01"}}) == ids.([m1, m2])
+    end
+
+    test "query_media/1 ignores malformed project attribute filters" do
+      project = project_fixture()
+      media = media_fixture(%{project_id: project.id})
+      id = Ecto.UUID.generate()
+
+      filters = fn filters ->
+        %{"project_id" => project.id, "project_attributes" => filters}
+        |> Material.MediaSearch.changeset()
+        |> Material.MediaSearch.project_attribute_filters()
+      end
+
+      search = fn filters ->
+        {query, _} =
+          Material.MediaSearch.search_query(
+            Material.MediaSearch.changeset(%{
+              "project_id" => project.id,
+              "project_attributes" => filters
+            })
+          )
+
+        Material.query_media(query) |> Enum.map(& &1.id)
+      end
+
+      for malformed <- [
+            "string",
+            ["list"],
+            %{"not-a-uuid" => %{"text" => "a"}},
+            %{id => nil},
+            %{id => ["a"]},
+            %{id => %{"values" => "a", "text" => ["a"], "date_min" => %{}, "date_max" => 1}},
+            %{id => %{"values" => [nil, 1, "", %{}, ["a"]], "text" => " "}},
+            %{id => %{"values" => ["\0"], "text" => "\0", "date_min" => "\0"}}
+          ] do
+        assert filters.(malformed) == %{}
+        assert search.(malformed) == [media.id]
+      end
+
+      # Postgres does not support null bytes
+      assert %{^id => %{values: ["ab"], text: "cd"}} =
+               filters.(%{id => %{"values" => ["a\0b"], "text" => "c\0d"}})
+
+      assert search.(%{id => %{"values" => ["a\0b"], "text" => "c\0d"}}) == []
+
+      # The size of the query is limited
+      values = Enum.map(1..1000, &to_string/1)
+      many = Map.new(1..200, fn _ -> {Ecto.UUID.generate(), %{"values" => values}} end)
+      assert map_size(filters.(many)) == 32
+      assert search.(many) == []
+    end
+
+    test "query_media/1 project attribute filters match a naive implementation" do
+      :rand.seed(:exsss, {1, 2, 3})
+
+      options = ["Alpha", "Beta", "O'Brien \"q\"", "back\\slash", "漢字 é", "a,b", "Alph"]
+
+      texts = [
+        "",
+        "river",
+        "RIVER bank",
+        "100%",
+        "a_b",
+        "back\\slash",
+        "\"quoted\"",
+        "漢字",
+        "null"
+      ]
+
+      dates = ["2023-12-31", "2024-01-01", "2024-02-29", "2024-03-01", "2025-01-01"]
+
+      {:ok, project} =
+        Projects.create_project(%{code: "FUZZ", name: "Fuzz"}, nil,
+          default_attributes: [
+            %Projects.ProjectAttribute{name: "Select", type: :select, options: options},
+            %Projects.ProjectAttribute{name: "Multi", type: :multi_select, options: options},
+            %Projects.ProjectAttribute{name: "Text", type: :text},
+            %Projects.ProjectAttribute{name: "Date", type: :date}
+          ]
+        )
+
+      [select, multi, text, date] =
+        project |> Projects.get_project_attributes() |> Enum.map(& &1.name)
+
+      some = fn list -> Enum.take_random(list, :rand.uniform(3)) end
+
+      # Written directly, to cover missing attributes and values that forms can't produce
+      media =
+        for _ <- 1..60 do
+          values =
+            %{
+              select => Enum.random([nil, "" | options]),
+              multi => Enum.random([nil, [], some.(options), some.(options), some.(options)]),
+              text => Enum.random([nil | texts]),
+              date => Enum.random([nil, "" | dates])
+            }
+            |> Enum.reject(fn _ -> :rand.uniform(6) == 1 end)
+            |> Map.new()
+
+          media = media_fixture(%{project_id: project.id})
+
+          stored =
+            Enum.map(values, fn {id, value} ->
+              %{"id" => id, "project_id" => project.id, "value" => value}
+            end)
+
+          Repo.query!("UPDATE media SET project_attributes = $1 WHERE id = $2", [
+            stored,
+            Ecto.UUID.dump!(media.id)
+          ])
+
+          {media.id, values}
+        end
+
+      matches_values? = fn value, wanted ->
+        Enum.any?(wanted, fn
+          "[Unset]" -> value in [nil, "", []]
+          option -> value == option or (is_list(value) and option in value)
+        end)
+      end
+
+      matches? = fn value, filter ->
+        Enum.all?(filter, fn
+          {"values", wanted} ->
+            matches_values?.(value, wanted)
+
+          {"text", wanted} ->
+            is_binary(value) and String.contains?(String.downcase(value), String.downcase(wanted))
+
+          {"date_min", min} ->
+            value not in [nil, ""] and value >= min
+
+          {"date_max", max} ->
+            value not in [nil, ""] and value <= max
+        end)
+      end
+
+      random_filter = fn
+        id when id in [select, multi] ->
+          %{"values" => some.(["[Unset]", "Missing" | options])}
+
+        ^text ->
+          Enum.random([
+            %{
+              "text" => Enum.random(["r", "RIV", "%", "_", "\\", "\"", "字", "bank", "nul", "zz"])
+            },
+            %{"values" => ["[Unset]"]}
+          ])
+
+        ^date ->
+          %{"date_min" => Enum.random(dates), "date_max" => Enum.random(dates)}
+          |> Map.take(some.(["date_min", "date_max"]))
+      end
+
+      for _ <- 1..300 do
+        filters = [select, multi, text, date] |> some.() |> Map.new(&{&1, random_filter.(&1)})
+
+        {query, _} =
+          Material.MediaSearch.search_query(
+            Material.MediaSearch.changeset(%{
+              "project_id" => project.id,
+              "project_attributes" => filters
+            })
+          )
+
+        expected =
+          for {id, values} <- media,
+              Enum.all?(filters, fn {attr, filter} -> matches?.(values[attr], filter) end),
+              do: id
+
+        assert query |> Ecto.Query.select([m], m.id) |> Repo.all() |> Enum.sort() ==
+                 Enum.sort(expected),
+               "mismatch for #{inspect(filters)}"
+      end
+    end
+
     test "query_media/1 works with basic text search" do
       assert Enum.empty?(Material.query_media())
 

@@ -310,6 +310,25 @@ function initializeSmartSelects() {
     });
 }
 
+// Clear all inputs in the given element, without triggering change events
+window.clearInputs = (elem) => {
+    elem.querySelectorAll("[name]").forEach(input => {
+        if (input.tomselect) {
+            input.tomselect.clear(true);
+        } else {
+            input.value = "";
+        }
+    });
+}
+
+// The back button replaces the inputs in the search form (see `inputs_version` in
+// MediaLive.Index). If the user was just typing in one of them, its pending debounced change
+// would be sent once it is removed, undoing the navigation. LiveView cancels pending changes
+// when a form is submitted; this event doesn't bubble, so nothing is actually submitted.
+window.addEventListener("popstate", () => {
+    document.querySelector("#search-form")?.dispatchEvent(new Event("submit"));
+});
+
 // Load state from the URL fragment
 function _getTotalURLHashState() {
     let hashState = {}
