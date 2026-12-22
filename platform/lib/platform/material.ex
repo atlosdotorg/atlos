@@ -348,9 +348,7 @@ defmodule Platform.Material do
         Repo.transaction(fn ->
           changeset = change_media(%Media{}, attrs, user_or_token)
 
-          {:ok, media} =
-            changeset
-            |> Repo.insert()
+          media = insert_or_rollback(changeset)
 
           if Keyword.get(opts, :post_updates, true) do
             {:ok, _} =
@@ -410,6 +408,14 @@ defmodule Platform.Material do
     end
   end
 
+  # Even a valid changeset can fail to insert (see `Attribute.absorb_on_write/3`)
+  defp insert_or_rollback(changeset) do
+    case Repo.insert(changeset) do
+      {:ok, media} -> media
+      {:error, changeset} -> Repo.rollback(changeset)
+    end
+  end
+
   def find_raw_slug(slug) do
     val = String.split(slug, "-", parts: 2) |> tl() |> Enum.join("-")
 
@@ -462,6 +468,35 @@ defmodule Platform.Material do
   end
 
   @doc """
+  Changesets for importing all of the given items, in order, into the project. Each
+  one is validated as if the ones before it had been imported, so that we can tell
+  upfront if together they have more new values than an attribute can hold.
+  """
+  def bulk_import_changes(items, %Project{} = project) do
+    {changesets, _project} =
+      Enum.map_reduce(items, project, fn item, project ->
+        changeset = bulk_import_change(item, project)
+        {changeset, if(changeset.valid?, do: add_new_options(project, changeset), else: project)}
+      end)
+
+    changesets
+  end
+
+  defp add_new_options(%Project{} = project, changeset) do
+    values =
+      Ecto.Changeset.get_field(changeset, :project_attributes) |> Map.new(&{&1.id, &1.value})
+
+    attributes =
+      Enum.map(project.attributes, fn attribute ->
+        if attribute.allow_user_defined_options,
+          do: %{attribute | options: Enum.uniq(attribute.options ++ (values[attribute.id] || []))},
+          else: attribute
+      end)
+
+    %{project | attributes: attributes}
+  end
+
+  @doc """
   Create the given media from the given attributes, which are assumed to be from
   import data. The Atlos bot account will also leave a comment that links to the
   provided source media URLs.
@@ -472,9 +507,7 @@ defmodule Platform.Material do
 
       changeset = Media.import_changeset(media, attrs, project)
 
-      {:ok, media} =
-        changeset
-        |> Repo.insert()
+      media = insert_or_rollback(changeset)
 
       {:ok, _} =
         Updates.change_from_media_creation(media, bot_account)
@@ -1316,19 +1349,28 @@ defmodule Platform.Material do
                 attrs
               )
 
-            if Keyword.get(opts, :post_updates, true) do
-              {:ok, _} = Updates.create_update_from_changeset(update_changeset)
+            # Do this first: if it fails, nothing has been written yet, so we don't have to
+            # roll back (which would also abort any transaction that we're nested in).
+            with {:ok, res} <-
+                   update_media_attributes(media, attributes, attrs,
+                     user: user,
+                     api_token: api_token
+                   ) do
+              if Keyword.get(opts, :post_updates, true) do
+                {:ok, _} = Updates.create_update_from_changeset(update_changeset)
+              end
+
+              if !is_nil(user) do
+                Updates.subscribe_if_first_interaction(media, user)
+              end
+
+              {:ok, res}
             end
-
-            {:ok, res} =
-              update_media_attributes(media, attributes, attrs, user: user, api_token: api_token)
-
-            if !is_nil(user) do
-              Updates.subscribe_if_first_interaction(media, user)
-            end
-
-            res
           end)
+          |> case do
+            {:ok, result} -> result
+            error -> error
+          end
 
         # Schedule the media to have its auto-metadata regenerated
         schedule_media_auto_metadata_update(media)
@@ -1449,7 +1491,46 @@ defmodule Platform.Material do
   @doc """
   Get the unique values of the given attribute across *all* media. Will hit the database.
   """
-  def get_values_of_attribute(%Attribute{type: :multi_select} = attribute, opts \\ []) do
+  def get_values_of_attribute(attribute, opts \\ [])
+
+  # Project attribute values live inside the `project_attributes` JSONB column
+  # rather than in a dedicated array column, so we can't `unnest` our way to them
+  # the way we can for core attributes like `:tags`. `attribute.name` holds the
+  # `ProjectAttribute`'s UUID.
+  #
+  # Values that aren't JSON arrays (a `:text` attribute, a `null`, a missing key)
+  # are skipped rather than raising -- a single malformed row shouldn't take out
+  # the whole query.
+  def get_values_of_attribute(
+        %Attribute{type: :multi_select, schema_field: :project_attributes} = attribute,
+        opts
+      ) do
+    {project_filter, project_params} =
+      case Keyword.get(opts, :projects) do
+        nil -> {"", []}
+        projects -> {" AND m.project_id = ANY($2::text[]::uuid[])", [Enum.map(projects, & &1.id)]}
+      end
+
+    %Postgrex.Result{rows: rows} =
+      Repo.query!(
+        """
+        SELECT DISTINCT val
+        FROM media m,
+             LATERAL jsonb_array_elements(COALESCE(m.project_attributes, '[]'::jsonb)) AS attr,
+             LATERAL jsonb_array_elements_text(
+               CASE WHEN jsonb_typeof(attr->'value') = 'array'
+                    THEN attr->'value'
+                    ELSE '[]'::jsonb END
+             ) AS val
+        WHERE attr->>'id' = $1#{project_filter}
+        """,
+        [to_string(attribute.name) | project_params]
+      )
+
+    List.flatten(rows)
+  end
+
+  def get_values_of_attribute(%Attribute{type: :multi_select} = attribute, opts) do
     projects = Keyword.get(opts, :projects)
 
     Media

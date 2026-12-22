@@ -6,6 +6,8 @@ defmodule PlatformWeb.ProjectsLive.BulkUploadLive do
   alias Platform.Auditor
   alias Platform.Permissions
 
+  require Logger
+
   def update(
         %{project: project, current_user: current_user} = _assigns,
         socket
@@ -94,10 +96,9 @@ defmodule PlatformWeb.ProjectsLive.BulkUploadLive do
     else
       changesets =
         rows
+        |> Enum.map(fn {:ok, item} -> item end)
+        |> Material.bulk_import_changes(socket.assigns.project)
         |> Enum.with_index(1)
-        |> Enum.map(fn {{:ok, item}, idx} ->
-          {Material.bulk_import_change(item, socket.assigns.project), idx}
-        end)
 
       socket
       |> assign(:stage, "Confirm information")
@@ -136,8 +137,14 @@ defmodule PlatformWeb.ProjectsLive.BulkUploadLive do
       )
 
       socket.assigns.import_items
-      |> Enum.map(fn item ->
-        {:ok, _} = item |> Material.bulk_import_create(socket.assigns.project)
+      |> Enum.each(fn item ->
+        # The items were valid when we previewed them, but the project might have
+        # changed since; don't let one refused incident take down the rest.
+        with {:error, changeset} <- Material.bulk_import_create(item, socket.assigns.project) do
+          Logger.error(
+            "Could not import incident: #{inspect(extract_errors(changeset, socket.assigns.project))}"
+          )
+        end
       end)
     end)
 

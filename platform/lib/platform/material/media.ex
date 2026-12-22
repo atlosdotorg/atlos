@@ -317,6 +317,16 @@ defmodule Platform.Material.Media do
     media
     |> cast(attrs, [:project_id])
     |> validate_project(media, user)
+    |> then(fn cs ->
+      # If the media has values for the new project's attributes (i.e., it used to be
+      # in that project), they need to be valid options there.
+      project = Projects.get_project(Ecto.Changeset.get_field(cs, :project_id))
+
+      Attribute.absorb_on_write(
+        cs,
+        if(is_nil(project), do: [], else: Projects.get_project_attributes(project))
+      )
+    end)
   end
 
   @doc """

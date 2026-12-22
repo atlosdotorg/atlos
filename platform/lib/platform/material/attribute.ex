@@ -628,10 +628,16 @@ defmodule Platform.Material.Attribute do
         if Keyword.get(opts, :exclude_options, false) == false and not Enum.empty?(projects) and
              allow_user_defined_options(attr) and
              attr.type == :multi_select do
+          # Merge, rather than replace: a project attribute can define a starting
+          # set of options *and* accept new ones. (The core
+          # `:tags` attribute has no predefined options, so this is a no-op there.)
           Map.put(
             attr,
             :options,
-            Material.get_values_of_attribute_cached(attr, projects: projects)
+            Enum.uniq(
+              (attr.options || []) ++
+                Material.get_values_of_attribute_cached(attr, projects: projects)
+            )
           )
         else
           attr
@@ -846,7 +852,7 @@ defmodule Platform.Material.Attribute do
     # Finally, verify that there is indeed a change, if a change is required.
     cs = if verify_change_exists, do: verify_change_exists(cs, attributes), else: cs
 
-    cs
+    absorb_on_write(cs, attributes, opts)
   end
 
   @doc """
@@ -1052,7 +1058,11 @@ defmodule Platform.Material.Attribute do
           if Attribute.allow_user_defined_options(attribute) == true do
             # If `allow_user_defined_options` is unset or false, verify that the
             # values are a subset of the options.
-            changeset
+            if Keyword.get(opts, :allow_invalid_selects, false) do
+              changeset
+            else
+              validate_storable_values(changeset, attribute, media)
+            end
           else
             changeset
             |> validate_change(attribute.schema_field, fn _, vals ->
@@ -1143,6 +1153,124 @@ defmodule Platform.Material.Attribute do
       custom
     end
   end
+
+  # Every value in use of a project attribute that allows user-defined options has to
+  # be one of its stored options -- that invariant is what makes turning this
+  # setting back off safe. So we refuse *new* values that couldn't be stored. This
+  # is for early feedback; `absorb_on_write/3` is what upholds the invariant.
+  defp validate_storable_values(changeset, %Attribute{schema_field: field} = attribute, media)
+       when field in [:value, :project_attributes] do
+    held = List.wrap(Map.get(changeset.data, field))
+
+    validate_change(changeset, field, fn _, vals ->
+      max_length = Platform.Projects.ProjectAttribute.max_option_length()
+
+      if is_list(vals) and Enum.all?(vals, &is_binary/1) do
+        new = Enum.uniq(vals) -- (held ++ options(attribute))
+        too_long = Enum.filter(new, &(String.length(&1) > max_length))
+
+        cond do
+          too_long != [] ->
+            [{field, unstorable_message(:too_long, too_long)}]
+
+          new != [] and not has_room_for?(attribute, Enum.uniq(vals) -- held, media) ->
+            [{field, unstorable_message(:full, new)}]
+
+          true ->
+            []
+        end
+      else
+        [{field, "Must be a list of text values."}]
+      end
+    end)
+  end
+
+  # Core attributes (i.e., tags) don't have a stored vocabulary, so anything goes.
+  defp validate_storable_values(changeset, %Attribute{}, _media), do: changeset
+
+  defp has_room_for?(%Attribute{} = attribute, vals, %Media{} = media) do
+    fits? = fn options ->
+      length(options) + length(vals -- options) <=
+        Platform.Projects.ProjectAttribute.max_options()
+    end
+
+    # The attribute's options might be out of date, or include values that are in
+    # use but not stored, so double check before refusing.
+    fits?.(options(attribute)) or
+      (not is_nil(media.project_id) and
+         fits?.(
+           Platform.Projects.get_stored_attribute_options(media.project_id, attribute.name) ||
+             options(attribute)
+         ))
+  end
+
+  defp unstorable_message(:too_long, values),
+    do:
+      "Value(s) too long: #{Enum.join(values, ", ")}. Values cannot be longer than #{Platform.Projects.ProjectAttribute.max_option_length()} characters."
+
+  defp unstorable_message(:full, _values),
+    do:
+      "This attribute already has the maximum of #{Platform.Projects.ProjectAttribute.max_options()} values, so new ones can't be added. Remove unused values in the project's settings first."
+
+  defp unstorable_message(:closed, values),
+    do:
+      "Includes invalid value(s): #{Enum.join(values, ", ")}. This attribute no longer allows new values."
+
+  @doc """
+  Have the given media changeset, when it is inserted or updated, also store the
+  values it sets in the option lists of the project attributes that allow
+  user-defined options. Every changeset that can set project attribute values (or
+  move the media to another project) needs this.
+
+  This happens in the same transaction as the write itself, so either both the
+  incident and the vocabulary have the new value, or neither does and the write
+  returns `{:error, changeset}`. (This can happen even if the changeset was valid,
+  since the project might have changed since.)
+
+  `attributes` are the attributes that the changeset was validated against.
+  """
+  def absorb_on_write(changeset, attributes, opts \\ []) do
+    open_ids =
+      if Keyword.get(opts, :allow_invalid_selects, false),
+        do: [],
+        else: attributes |> Enum.filter(&allow_user_defined_options/1) |> Enum.map(& &1.name)
+
+    prepare_changes(changeset, fn changeset ->
+      project_id = get_field(changeset, :project_id)
+
+      # The values that the incident already had are not new
+      held =
+        if changeset.action == :update and changeset.data.project_id == project_id,
+          do: Map.new(changeset.data.project_attributes || [], &{&1.id, List.wrap(&1.value)}),
+          else: %{}
+
+      entries =
+        for %{id: id, value: [_ | _] = value} <- get_field(changeset, :project_attributes) || [],
+            value != held[id] do
+          new = if id in open_ids, do: Enum.uniq(value) -- Map.get(held, id, []), else: []
+          {id, new, value}
+        end
+
+      case Platform.Projects.absorb_attribute_values(project_id, entries) do
+        :ok -> changeset
+        {:error, {id, reason, values}} -> add_value_error(changeset, id, reason, values)
+      end
+    end)
+  end
+
+  defp add_value_error(%{changes: %{project_attributes: values}} = changeset, id, reason, vals) do
+    values =
+      Enum.map(values, fn value ->
+        if get_field(value, :id) == id,
+          do: add_error(value, :value, unstorable_message(reason, vals)),
+          else: value
+      end)
+
+    %{changeset | changes: %{changeset.changes | project_attributes: values}, valid?: false}
+  end
+
+  defp add_value_error(changeset, _id, reason, vals),
+    do: add_error(changeset, :project_id, unstorable_message(reason, vals))
 
   defp cast_and_validate_virtual_explanation(changeset, params, attribute) do
     # Cast and validate the `explanation` field, which is virtual and not part of the schema.
