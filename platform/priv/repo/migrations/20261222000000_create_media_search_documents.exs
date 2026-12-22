@@ -12,7 +12,8 @@ defmodule Platform.Repo.Migrations.CreateMediaSearchDocuments do
   #  - The trigger only fires when a column that is actually searchable changes.
   #
   # We run outside a transaction so that we don't block writes to `media` during the backfill. The
-  # trigger is created first, so concurrent edits are captured; every step is safe to re-run.
+  # trigger is created first, so concurrent edits are captured; every step is safe to re-run, and
+  # skips what's already done (so we still finish if the container is restarted for taking too long).
   # (Migrations are still serialized between containers, by the advisory lock in `config.exs`.)
   @disable_ddl_transaction true
 
@@ -108,14 +109,7 @@ defmodule Platform.Repo.Migrations.CreateMediaSearchDocuments do
     flush()
     backfill()
 
-    # The trigger writes to this table, so a non-concurrent index build would block edits to `media`.
-    # (An interrupted concurrent build leaves an invalid index behind, hence the drops.)
-    execute("DROP INDEX IF EXISTS media_search_documents_searchable_index")
-
-    execute("""
-    CREATE INDEX CONCURRENTLY media_search_documents_searchable_index
-    ON media_search_documents USING gin (searchable)
-    """)
+    create_search_index("media_search_documents_searchable_index", "searchable")
 
     # Managed Postgres providers may require pg_trgm to be allowlisted before it can be created.
     # Substring search works without this index -- it's just slower -- so we don't want a missing
@@ -133,12 +127,7 @@ defmodule Platform.Repo.Migrations.CreateMediaSearchDocuments do
     flush()
 
     if repo().query!("SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm'").num_rows > 0 do
-      execute("DROP INDEX IF EXISTS media_search_documents_body_index")
-
-      execute("""
-      CREATE INDEX CONCURRENTLY media_search_documents_body_index
-      ON media_search_documents USING gin (body gin_trgm_ops)
-      """)
+      create_search_index("media_search_documents_body_index", "body gin_trgm_ops")
     end
 
     execute("ANALYZE media_search_documents")
@@ -151,6 +140,39 @@ defmodule Platform.Repo.Migrations.CreateMediaSearchDocuments do
     execute("DROP FUNCTION IF EXISTS media_search_vector(media)")
     execute("DROP FUNCTION IF EXISTS jsonb_values_as_text(jsonb)")
     execute("DROP TABLE IF EXISTS media_search_documents")
+  end
+
+  # The trigger writes to `media_search_documents`, so anything that locks it against writes (like a
+  # non-concurrent index build or drop) would block edits to `media`.
+  defp create_search_index(name, expression) do
+    # If we're re-running after being killed, Postgres may still be working on the previous run's
+    # index. This lock waits for that, but doesn't conflict with reads or writes.
+    repo().transaction(
+      fn ->
+        repo().query!(
+          "LOCK TABLE media_search_documents IN SHARE UPDATE EXCLUSIVE MODE",
+          [],
+          timeout: :infinity
+        )
+      end,
+      timeout: :infinity
+    )
+
+    valid_index =
+      repo().query!(
+        "SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('#{name}') AND indisvalid"
+      )
+
+    if valid_index.num_rows == 0 do
+      # An interrupted concurrent build leaves an invalid index behind
+      execute("DROP INDEX CONCURRENTLY IF EXISTS #{name}")
+
+      execute(
+        "CREATE INDEX CONCURRENTLY #{name} ON media_search_documents USING gin (#{expression})"
+      )
+
+      flush()
+    end
   end
 
   # Walks `media` in primary key order, a batch per transaction
@@ -170,6 +192,7 @@ defmodule Platform.Repo.Migrations.CreateMediaSearchDocuments do
           SELECT m.id, media_search_body(m), media_search_vector(m)
           FROM media m
           WHERE m.id IN (SELECT id FROM batch)
+            AND NOT EXISTS (SELECT 1 FROM media_search_documents d WHERE d.media_id = m.id)
           ON CONFLICT (media_id) DO NOTHING
         )
         SELECT id FROM batch ORDER BY id DESC LIMIT 1
