@@ -8,6 +8,8 @@ defmodule PlatformWeb.MediaLive.Index do
     {:ok,
      socket
      |> assign(:title, "Incidents")
+     |> assign(:inputs_version, 0)
+     |> assign(:patched_by_event, false)
      |> stream(:media_stream, [], dom_id: &"incident-#{&1.slug}")}
   end
 
@@ -157,7 +159,7 @@ defmodule PlatformWeb.MediaLive.Index do
 
   def handle_params(params, _uri, socket) do
     ensure_encodable!(params)
-    {:noreply, handle_params_internal(params, socket)}
+    {:noreply, handle_params_internal(params, assign_inputs_version(socket, params))}
   end
 
   # The page links to itself with the given params, but not all params that can be decoded
@@ -166,6 +168,20 @@ defmodule PlatformWeb.MediaLive.Index do
     Plug.Conn.Query.encode(params)
   rescue
     ArgumentError -> raise PlatformWeb.Errors.BadRequest, "Invalid parameters"
+  end
+
+  # The search inputs hold state that LiveView won't overwrite (the smart selects are in
+  # `phx-update="ignore"` containers, and focused inputs are never patched). That is what we
+  # want when the search form itself changed the URL, but when the filters changed some other
+  # way (e.g., the back button) the inputs would keep, and later resubmit, stale filters.
+  # The version is part of the inputs' IDs, so changing it replaces them.
+  defp assign_inputs_version(socket, params) do
+    previous_params = Map.get(socket.assigns, :query_params, params)
+
+    if socket.assigns.patched_by_event or
+         Map.delete(previous_params, "page") == Map.delete(params, "page"),
+       do: assign(socket, :patched_by_event, false),
+       else: update(socket, :inputs_version, &(&1 + 1))
   end
 
   defp assign_media(socket, media) do
@@ -406,7 +422,27 @@ defmodule PlatformWeb.MediaLive.Index do
 
     {:noreply,
      socket
+     |> assign(:patched_by_event, true)
      |> push_patch(to: Routes.live_path(socket, __MODULE__, merged_params), replace: true)}
+  end
+
+  def handle_event("remove_project_attribute_filter", %{"id" => id}, socket) do
+    if is_nil(Material.MediaSearch.project_attribute_filter(socket.assigns.changeset, id)) do
+      {:noreply, socket}
+    else
+      params =
+        socket.assigns.query_params
+        |> Map.delete("page")
+        |> Map.update!("project_attributes", fn filters ->
+          Map.reject(filters, fn {key, _} -> Ecto.UUID.cast(key) == {:ok, id} end)
+        end)
+
+      # The client clears the inputs of the removed filter itself
+      {:noreply,
+       socket
+       |> assign(:patched_by_event, true)
+       |> push_patch(to: Routes.live_path(socket, __MODULE__, params))}
+    end
   end
 
   def handle_event(

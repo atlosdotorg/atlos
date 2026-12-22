@@ -1492,15 +1492,6 @@ defmodule PlatformWeb.Components do
     end)
   end
 
-  defp without_project_attribute_filter(query_params, attribute_id) do
-    query_params
-    |> Map.delete("page")
-    |> Map.update("project_attributes", %{}, fn
-      filters when is_map(filters) -> Map.delete(filters, attribute_id)
-      _ -> %{}
-    end)
-  end
-
   @doc """
   The "+ Filter" menu for adding custom attribute filters. Must be rendered inside the
   Alpine scope that holds the `added` list of attribute IDs.
@@ -1511,7 +1502,7 @@ defmodule PlatformWeb.Components do
       class="relative text-left overflow-visible"
       x-data="{open: false, shift: 0, q: ''}"
       x-on:click.away="open = false"
-      id="project_attribute_filter_picker"
+      id={"project_attribute_filter_picker_#{@project.id}"}
     >
       <button
         type="button"
@@ -1642,28 +1633,23 @@ defmodule PlatformWeb.Components do
             />
           </svg>
         </button>
-        <%= if @is_active do %>
-          <a
-            href={@remove_link}
-            data-phx-link="patch"
-            data-phx-link-state="push"
-            class="flex items-center px-1.5 border-l border-white/30 rounded-r-lg hover:bg-urge-600"
-            x-on:click={"added = added.filter(id => id !== '#{@attr.name}')"}
-            data-tooltip="Remove filter"
-          >
-            <Heroicons.x_mark mini class="h-4 w-4" />
-            <span class="sr-only">Remove <%= @label %> filter</span>
-          </a>
-        <% else %>
-          <button
-            type="button"
-            class="flex items-center px-1.5 border-l rounded-r-lg text-gray-500 hover:bg-neutral-100"
-            x-on:click={"open = false; added = added.filter(id => id !== '#{@attr.name}')"}
-          >
-            <Heroicons.x_mark mini class="h-4 w-4" />
-            <span class="sr-only">Remove <%= @label %> filter</span>
-          </button>
-        <% end %>
+        <button
+          type="button"
+          class={"flex items-center px-1.5 border-l rounded-r-lg " <>
+            if @is_active do
+              "border-white/30 hover:bg-urge-600"
+            else
+              "text-gray-500 hover:bg-neutral-100"
+            end}
+          phx-click="remove_project_attribute_filter"
+          phx-value-id={@attr.name}
+          phx-page-loading
+          x-on:click={"open = false; added = added.filter(id => id !== '#{@attr.name}'); window.clearInputs($el.closest('article'))"}
+          data-tooltip="Remove filter"
+        >
+          <Heroicons.x_mark mini class="h-4 w-4" />
+          <span class="sr-only">Remove <%= @label %> filter</span>
+        </button>
       </div>
       <div
         class="absolute right-0 z-[10000] overflow-visible mt-2 w-96 max-w-[calc(100vw-1rem)] origin-top-right rounded-lg bg-white shadow-lg ring-1 ring-black ring-opacity-5 focus:outline-none"
@@ -1683,17 +1669,21 @@ defmodule PlatformWeb.Components do
           <div>
             <%= case @attr.type do %>
               <% x when x == :multi_select or x == :select -> %>
-                <div phx-update="ignore" id={"attr_select_#{@attr.name}"} class="phx-form">
+                <div
+                  phx-update="ignore"
+                  id={"attr_select_#{@attr.name}_#{@inputs_version}"}
+                  class="phx-form"
+                >
                   <select
                     multiple
                     name={@input_name <> "[values][]"}
-                    id={"attr_select_#{@attr.name}_input"}
+                    id={"attr_select_#{@attr.name}_#{@inputs_version}_input"}
                     data-descriptions={
                       Jason.encode!(%{"[Unset]" => "No #{String.downcase(@attr.label)} set"})
                     }
                   >
                     <%= options_for_select(
-                      Enum.uniq(Attribute.options(@attr) ++ @filter.values) ++ ["[Unset]"],
+                      Enum.uniq(Attribute.options(@attr) ++ @filter.values ++ ["[Unset]"]),
                       @filter.values
                     ) %>
                   </select>
@@ -1703,7 +1693,7 @@ defmodule PlatformWeb.Components do
                   <input
                     type="text"
                     name={@input_name <> "[text]"}
-                    id={"attr_text_#{@attr.name}_input"}
+                    id={"attr_text_#{@attr.name}_#{@inputs_version}_input"}
                     value={@filter.text}
                     placeholder="Contains..."
                     class="input-base w-full"
@@ -1716,7 +1706,7 @@ defmodule PlatformWeb.Components do
                     <input
                       type="date"
                       name={@input_name <> "[date_min]"}
-                      id={"attr_date_min_#{@attr.name}_input"}
+                      id={"attr_date_min_#{@attr.name}_#{@inputs_version}_input"}
                       value={@filter.date_min}
                       class="input-base inline-flex items-center"
                       phx-debounce="2000"
@@ -1725,7 +1715,7 @@ defmodule PlatformWeb.Components do
                     <input
                       type="date"
                       name={@input_name <> "[date_max]"}
-                      id={"attr_date_max_#{@attr.name}_input"}
+                      id={"attr_date_max_#{@attr.name}_#{@inputs_version}_input"}
                       value={@filter.date_max}
                       class="input-base inline-flex items-center"
                       phx-debounce="2000"
@@ -1807,12 +1797,16 @@ defmodule PlatformWeb.Components do
           <div>
             <%= case @attr.type do %>
               <% x when x == :multi_select or x == :select -> %>
-                <div phx-update="ignore" id={"attr_select_#{@attr.name}"} class="phx-form">
+                <div
+                  phx-update="ignore"
+                  id={"attr_select_#{@attr.name}_#{@inputs_version}"}
+                  class="phx-form"
+                >
                   <%= multiple_select(
                     @form,
                     @attr.schema_field,
                     Attribute.options(@attr) ++ if(not @attr.required, do: ["[Unset]"], else: []),
-                    id: "attr_select_#{@attr.name}_input",
+                    id: "attr_select_#{@attr.name}_#{@inputs_version}_input",
                     data_descriptions:
                       Jason.encode!(
                         (@attr.option_descriptions || %{})
@@ -1826,6 +1820,7 @@ defmodule PlatformWeb.Components do
                     <%= text_input(
                       @form,
                       :attr_geolocation,
+                      id: "search-form-geolocation-#{@inputs_version}",
                       class: "input-base grow",
                       "phx-debounce": "500"
                     ) %>
@@ -1863,7 +1858,7 @@ defmodule PlatformWeb.Components do
                     <%= date_input(
                       @form,
                       :attr_date_min,
-                      id: "search-form-date-min",
+                      id: "search-form-date-min-#{@inputs_version}",
                       class: "input-base inline-flex items-center",
                       phx_debounce: 2000
                     ) %>
@@ -1871,7 +1866,7 @@ defmodule PlatformWeb.Components do
                     <%= date_input(
                       @form,
                       :attr_date_max,
-                      id: "search-form-date-max",
+                      id: "search-form-date-max-#{@inputs_version}",
                       class: "input-base inline-flex items-center",
                       phx_debounce: 2000
                     ) %>
@@ -2759,7 +2754,7 @@ defmodule PlatformWeb.Components do
                   <%= text_input(f, :query,
                     placeholder: "Filter incidents...",
                     phx_debounce: "1000",
-                    id: "search-form-query-input",
+                    id: "search-form-query-input-#{@inputs_version}",
                     "x-on:keydown.enter": "window.triggerSubmitEvent($event.target)",
                     class:
                       "block w-full border-0 p-0 bg-transparent text-gray-900 placeholder-gray-500 focus:ring-0 sm:text-sm"
@@ -2830,16 +2825,28 @@ defmodule PlatformWeb.Components do
               </div>
               <div class={"min-w-0 " <> if Enum.member?(@exclude, :filters), do: "hidden", else: ""}>
                 <div class="relative flex flex-wrap items-center sm:justify-end h-full gap-2">
-                  <.attr_filter id="status_filter" form={f} attr={Attribute.get_attribute(:status)} />
+                  <.attr_filter
+                    id="status_filter"
+                    form={f}
+                    inputs_version={@inputs_version}
+                    attr={Attribute.get_attribute(:status)}
+                  />
                   <.attr_filter
                     id="geolocation_filter"
                     form={f}
+                    inputs_version={@inputs_version}
                     attr={Attribute.get_attribute(:geolocation)}
                   />
-                  <.attr_filter id="date_filter" form={f} attr={Attribute.get_attribute(:date)} />
+                  <.attr_filter
+                    id="date_filter"
+                    form={f}
+                    inputs_version={@inputs_version}
+                    attr={Attribute.get_attribute(:date)}
+                  />
                   <.attr_filter
                     id="tags_filter"
                     form={f}
+                    inputs_version={@inputs_version}
                     attr={
                       Attribute.get_attribute(:tags,
                         projects: Platform.Projects.list_projects_for_user(@current_user)
@@ -2849,24 +2856,24 @@ defmodule PlatformWeb.Components do
                   <.attr_filter
                     id="sensitive_filter"
                     form={f}
+                    inputs_version={@inputs_version}
                     attr={Attribute.get_attribute(:sensitive)}
                   />
                   <%= if not is_nil(assigns[:active_project]) do %>
                     <% custom_filters = project_filter_attributes(@active_project) %>
-                    <div :if={custom_filters != []} class="contents" x-data="{added: []}">
+                    <div
+                      :if={custom_filters != []}
+                      id={"custom_filters_#{@active_project.id}"}
+                      class="contents"
+                      x-data="{added: []}"
+                    >
                       <%= for {attr, label} <- custom_filters do %>
                         <.attr_filter
                           id={"project_attr_filter_#{attr.name}"}
                           form={f}
                           attr={attr}
                           label={label}
-                          remove_link={
-                            Routes.live_path(
-                              @socket,
-                              PlatformWeb.MediaLive.Index,
-                              without_project_attribute_filter(@query_params, attr.name)
-                            )
-                          }
+                          inputs_version={@inputs_version}
                         />
                       <% end %>
                       <.project_attribute_filter_picker
