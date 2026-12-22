@@ -2,7 +2,8 @@ on: push
 name: Test
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # Pinned because builds of our OTP version don't exist for newer releases
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: ./platform
