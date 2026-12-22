@@ -777,4 +777,28 @@ defmodule PlatformWeb.APIV2Test do
     assert update["new_value"]["attr_description"] == "new description"
     assert update["old_value"]["attr_description"] == original_description
   end
+
+  test "POST /api/v2/incidents/new is refused clearly in read-only mode" do
+    project = project_fixture()
+    token = api_token_fixture(%{project_id: project.id, permissions: [:read, :comment, :edit]})
+    Platform.SecurityFixtures.security_mode_fixture(%{mode: :read_only})
+
+    # The security mode is cached across tests
+    Memoize.invalidate()
+    on_exit(&Memoize.invalidate/0)
+
+    response =
+      build_conn()
+      |> put_req_header("authorization", "Bearer " <> token.value)
+      |> post("/api/v2/incidents/new", %{
+        "description" => "a test incident",
+        "sensitive" => ["Not Sensitive"]
+      })
+      |> json_response(401)
+
+    assert %{"project_id" => message} = response["error"]
+    assert map_size(response["error"]) == 1
+    assert message =~ "read-only mode"
+    assert Platform.Material.list_media() == []
+  end
 end

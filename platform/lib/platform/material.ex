@@ -343,6 +343,17 @@ defmodule Platform.Material do
       |> Media.changeset(attrs, user_or_token)
 
     cond do
+      # Outside of normal mode, nobody can post updates, so the creation couldn't be recorded.
+      # Every attribute also fails its permission check, so report only the actual reason.
+      Keyword.get(opts, :post_updates, true) and
+          Platform.Security.get_security_mode_state() != :normal ->
+        {:error,
+         %{Ecto.Changeset.delete_change(changeset, :project_attributes) | errors: []}
+         |> Ecto.Changeset.add_error(
+           :project_id,
+           "Atlos is in read-only mode, so incidents can't be created right now."
+         )}
+
       !changeset.valid? ->
         {:error, changeset}
 

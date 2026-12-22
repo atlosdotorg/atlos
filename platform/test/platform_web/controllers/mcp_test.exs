@@ -484,4 +484,24 @@ defmodule PlatformWeb.MCPTest do
     error = tool_error(token, "get_source_material", %{"id" => "not-a-uuid"})
     assert error =~ "not found"
   end
+
+  test "creating an incident in read-only mode is refused clearly" do
+    project = project_fixture()
+    token = api_token_fixture(%{project_id: project.id, permissions: [:read, :comment, :edit]})
+    Platform.SecurityFixtures.security_mode_fixture(%{mode: :read_only})
+
+    # The security mode is cached across tests
+    Memoize.invalidate()
+    on_exit(&Memoize.invalidate/0)
+
+    error =
+      tool_error(token, "create_incident", %{
+        "description" => "a test incident",
+        "sensitive" => ["Not Sensitive"]
+      })
+
+    assert error =~ "read-only mode"
+    refute error =~ "permission"
+    assert Material.list_media() == []
+  end
 end
