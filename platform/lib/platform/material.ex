@@ -118,11 +118,10 @@ defmodule Platform.Material do
       status: m.attr_status,
       geolocation: m.attr_geolocation,
       project_id: m.project_id,
-      display_color: p.color
+      display_color: p.color,
     })
     |> limit(^Keyword.get(opts, :limit, 100_000))
-    # Note: Changed from Repo.query() to Repo.all()
-    |> Repo.all()
+    |> Repo.all()  # Note: Changed from Repo.query() to Repo.all()
   end
 
   @doc """

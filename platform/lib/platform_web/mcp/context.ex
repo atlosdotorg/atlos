@@ -5,7 +5,7 @@ defmodule PlatformWeb.MCP.Context do
   A request is authenticated either by a project API token, in which case it
   acts as that token within its one project, or by an OAuth access token, in
   which case it acts as the user who authorized the client, across every
-  project they belong to (except as a data-only viewer).
+  project they belong to.
 
   `permissions` (`:read`, `:comment`, `:edit`) decide which tools are listed:
   for a user, the granted scopes that at least one of their roles allows.

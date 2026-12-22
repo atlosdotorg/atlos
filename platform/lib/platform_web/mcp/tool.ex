@@ -4,9 +4,9 @@ defmodule PlatformWeb.MCP.Tool do
 
   Tools are thin wrappers around the business-logic contexts (`Platform.Material`,
   `Platform.Updates`, `Platform.Projects`); they must not contain business logic
-  of their own. Every tool runs in a project-scoped `PlatformWeb.MCP.Context`
-  (acting as an API token or as an OAuth-authorized user) and is only listed
-  (and callable) when the context carries `required_permission/0`.
+  of their own. Every tool is given a `PlatformWeb.MCP.Context`, which says who
+  it acts as and which projects it can reach, and is only listed (and callable)
+  when the context carries `required_permission/0`.
   """
 
   alias PlatformWeb.MCP.Context
