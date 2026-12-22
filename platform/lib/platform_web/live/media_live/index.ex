@@ -69,12 +69,15 @@ defmodule PlatformWeb.MediaLive.Index do
         search_keywords
       )
 
-    # Load the map data if in map view
-    map_data =
-      if display == "map" do
-        get_map_data(socket, changeset)
+    # Load the map data if in map view. The map needs JavaScript, so there's no point in loading (and
+    # sending) every incident for the initial render, before we're connected.
+    {map_points, nongeolocated_count} =
+      if display == "map" and connected?(socket) do
+        map_data = get_map_data(socket, changeset)
+        points = PlatformWeb.MapData.to_points(map_data)
+        {points, length(map_data) - length(points)}
       else
-        nil
+        {nil, 0}
       end
 
     socket
@@ -82,7 +85,8 @@ defmodule PlatformWeb.MediaLive.Index do
       :changeset,
       changeset
     )
-    |> assign(:map_data, map_data)
+    |> assign(:map_points, map_points)
+    |> assign(:nongeolocated_count, nongeolocated_count)
     |> assign(:display, display)
     |> assign(:full_width, display == "table")
     |> assign(:query_params, params)
