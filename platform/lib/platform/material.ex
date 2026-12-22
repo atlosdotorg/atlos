@@ -468,6 +468,35 @@ defmodule Platform.Material do
   end
 
   @doc """
+  Changesets for importing all of the given items, in order, into the project. Each
+  one is validated as if the ones before it had been imported, so that we can tell
+  upfront if together they have more new values than an attribute can hold.
+  """
+  def bulk_import_changes(items, %Project{} = project) do
+    {changesets, _project} =
+      Enum.map_reduce(items, project, fn item, project ->
+        changeset = bulk_import_change(item, project)
+        {changeset, if(changeset.valid?, do: add_new_options(project, changeset), else: project)}
+      end)
+
+    changesets
+  end
+
+  defp add_new_options(%Project{} = project, changeset) do
+    values =
+      Ecto.Changeset.get_field(changeset, :project_attributes) |> Map.new(&{&1.id, &1.value})
+
+    attributes =
+      Enum.map(project.attributes, fn attribute ->
+        if attribute.allow_user_defined_options,
+          do: %{attribute | options: Enum.uniq(attribute.options ++ (values[attribute.id] || []))},
+          else: attribute
+      end)
+
+    %{project | attributes: attributes}
+  end
+
+  @doc """
   Create the given media from the given attributes, which are assumed to be from
   import data. The Atlos bot account will also leave a comment that links to the
   provided source media URLs.
