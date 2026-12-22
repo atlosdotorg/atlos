@@ -65,9 +65,8 @@ defmodule PlatformWeb.MCP.Server do
   end
 
   def describe_tool(tool) do
-    # Clients use these annotations to group and gate tools in their UI; for
-    # example, claude.ai sorts tools into read-only and write tools by
-    # readOnlyHint when people choose which tools need approval.
+    # Clients use these annotations to group and gate tools in their UI, such as
+    # by asking people to approve only the tools that aren't read-only.
     %{
       name: tool.name(),
       title: tool.title(),

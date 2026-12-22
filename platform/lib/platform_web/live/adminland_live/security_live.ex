@@ -143,7 +143,7 @@ defmodule PlatformWeb.AdminlandLive.SecurityLive do
                 <div>
                   <p class="sec-head">Reset All Sessions</p>
                   <p class="sec-subhead">
-                    In an emergency, you can easily log everyone out. This also disconnects their connected apps, but not project API tokens.
+                    In an emergency, you can easily log everyone out. This also disconnects their connected agents, but not project API tokens.
                   </p>
                 </div>
                 <button

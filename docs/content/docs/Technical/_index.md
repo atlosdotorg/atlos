@@ -6,7 +6,7 @@ sidebar:
 weight: 6
 ---
 
-This section explains the Atlos API, how to connect AI assistants, and how to start contributing to Atlos' development.
+This section explains the Atlos API, how to connect AI agents, and how to start contributing to Atlos' development.
 
 {{< cards >}} 
 {{< card link="api/" title="API" icon="bolt" >}} 

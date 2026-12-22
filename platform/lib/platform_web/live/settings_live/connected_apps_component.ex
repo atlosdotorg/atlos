@@ -28,8 +28,7 @@ defmodule PlatformWeb.SettingsLive.ConnectedAppsComponent do
     <article class="text-sm">
       <%= if Enum.empty?(@grants) do %>
         <p class="text-neutral-600">
-          You haven't connected any applications. When you connect an AI assistant or other MCP
-          client to Atlos, it will appear here.
+          You haven't connected any agents. When you connect one to Atlos, it will appear here.
         </p>
       <% else %>
         <ul class="divide-y">

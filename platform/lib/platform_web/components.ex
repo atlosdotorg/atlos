@@ -720,7 +720,7 @@ defmodule PlatformWeb.Components do
   end
 
   # Notes that an update was made by an agent acting for the user, e.g.
-  # "via an agent, using Claude". Renders nothing for the user's own updates.
+  # "via an agent, using Example Agent". Renders nothing for the user's own updates.
   defp update_agent_text(%{update: %{oauth_client_id: nil}} = assigns), do: ~H""
 
   defp update_agent_text(assigns) do
@@ -733,7 +733,7 @@ defmodule PlatformWeb.Components do
     assigns = assign(assigns, :text, "via an agent" <> if(name, do: ", using #{name}", else: ""))
 
     ~H"""
-    <span data-tooltip="An application connected to this person's account took this action.">
+    <span data-tooltip="An agent connected to this person's account took this action.">
       <%= @text %>
     </span>
     """

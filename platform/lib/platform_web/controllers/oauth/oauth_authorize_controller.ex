@@ -64,7 +64,7 @@ defmodule PlatformWeb.OAuthAuthorizeController do
 
         {:error, _} ->
           conn
-          |> put_flash(:error, "You need to be a member of a project to connect an application.")
+          |> put_flash(:error, "You need to be a member of a project to connect an agent.")
           |> redirect(
             to: Routes.o_auth_authorize_path(conn, :new, Map.take(params, @request_params))
           )
@@ -86,7 +86,7 @@ defmodule PlatformWeb.OAuthAuthorizeController do
   defp access_level_scopes(_conn, "edit"), do: {:ok, ["read", "comment", "edit"]}
 
   defp access_level_scopes(conn, _),
-    do: render_error(conn, "Choose what access to give this application, then try again.")
+    do: render_error(conn, "Choose what access to give this agent, then try again.")
 
   defp validate_request(conn, params) do
     client = OAuth.get_client_by_client_id(params["client_id"])
@@ -99,10 +99,10 @@ defmodule PlatformWeb.OAuthAuthorizeController do
 
     cond do
       is_nil(client) ->
-        render_error(conn, "This application isn't registered with Atlos.")
+        render_error(conn, "This agent isn't registered with Atlos.")
 
       not Client.redirect_uri_allowed?(client, redirect_uri) ->
-        render_error(conn, "This application's redirect address doesn't match its registration.")
+        render_error(conn, "This agent's redirect address doesn't match its registration.")
 
       true ->
         request = %{client: client, redirect_uri: redirect_uri, state: params["state"]}

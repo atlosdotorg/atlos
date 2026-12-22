@@ -1041,11 +1041,11 @@ defmodule PlatformWeb.OAuthTest do
     test "settings don't show connected apps" do
       user = user_fixture()
       {:ok, _view, html} = build_conn() |> log_in_user(user) |> live("/settings")
-      refute html =~ "Connected Apps"
+      refute html =~ "Connected Agents"
 
       System.put_env("MCP_ENABLED", "true")
       {:ok, _view, html} = build_conn() |> log_in_user(user) |> live("/settings")
-      assert html =~ "Connected Apps"
+      assert html =~ "Connected Agents"
     end
   end
 end

@@ -35,4 +35,4 @@ In the event of a security incident, you may also want to log out all users. We 
 2. Click on the **Security** tab.
 3. Click **Reset All Sessions**.
 
-This also disconnects every [AI assistant](/technical/mcp/) connected to a user's account. It doesn't affect API tokens.
+This also disconnects every [AI agent](/technical/mcp/) connected to a user's account. It doesn't affect API tokens.
