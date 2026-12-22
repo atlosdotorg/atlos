@@ -85,11 +85,6 @@ defmodule Platform.Material.Media do
     # Metadata
     timestamps()
 
-    # Computed tsvector fields "searchable" and "searchable_text"; we tell Ecto it's an array of maps so we can use it in queries
-    # tsvector'ized version of searchable_text
-    field(:searchable, {:array, :map}, load_in_query: false)
-    field(:searchable_text, :string, load_in_query: false)
-
     # Associations
     has_many(:versions, Platform.Material.MediaVersion)
     has_many(:notifications, Platform.Notifications.Notification)
