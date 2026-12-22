@@ -68,96 +68,104 @@ defmodule PlatformWeb.MCP.Tools.CreateIncident do
 
   @impl true
   def call(context, args) do
-    with {:ok, project} <- Helpers.resolve_project(context, args) do
-      create(context, project, args)
+    with {:ok, project} <- Helpers.resolve_project(context, args),
+         :ok <- authorize(context, project),
+         {:ok, values} <- attribute_values(args),
+         {:ok, attributes} <- resolve_attributes(project, values),
+         :ok <- check_settable(context, project, attributes),
+         {:ok, urls} <- urls(args) do
+      attributes
+      |> Enum.reduce(%{}, fn {_id, attribute, value}, params ->
+        Material.generate_attribute_change_params(attribute, value, project, params)
+      end)
+      |> Map.merge(%{"project_id" => project.id, "urls" => Jason.encode!(urls)})
+      |> put_location(args["geolocation"])
+      |> then(&create(context, &1))
     end
   end
 
-  defp create(context, project, args) do
-    attribute_values =
-      Map.get(args, "attributes", %{})
-      |> then(fn attributes -> if is_map(attributes), do: attributes, else: %{} end)
-      |> Map.merge(
-        %{"description" => args["description"], "sensitive" => args["sensitive"]}
-        |> Enum.reject(fn {_, v} -> is_nil(v) end)
-        |> Map.new()
-      )
+  defp authorize(context, project) do
+    if Helpers.can_create_media?(context, project),
+      do: :ok,
+      else: {:error, "not authorized to create incidents in this project"}
+  end
 
-    unknown_attributes =
-      attribute_values
-      |> Enum.filter(fn {key, _} -> is_nil(Attribute.get_attribute(key, project: project)) end)
-      |> Enum.map(fn {key, _} -> key end)
+  # The description and sensitivity are arguments of their own, but are
+  # otherwise attributes like any other.
+  defp attribute_values(args) do
+    case args["attributes"] || %{} do
+      attributes when is_map(attributes) ->
+        core = args |> Map.take(["description", "sensitive"]) |> Map.reject(&is_nil(elem(&1, 1)))
+        {:ok, Map.merge(attributes, core)}
 
-    forbidden_restricted_attributes =
-      attribute_values
-      |> Enum.map(fn {key, _} -> {key, Attribute.get_attribute(key, project: project)} end)
-      |> Enum.filter(fn {_, attribute} ->
-        match?(%Attribute{is_restricted: true}, attribute) and
-          not Helpers.can_set_restricted_attribute?(context, project, attribute)
+      _ ->
+        {:error, "attributes must be a map of attribute id to value"}
+    end
+  end
+
+  defp resolve_attributes(project, values) do
+    attributes =
+      Enum.map(values, fn {id, value} ->
+        {id, Attribute.get_attribute(id, project: project), value}
       end)
-      |> Enum.map(fn {key, _} -> key end)
+
+    case for {id, nil, _value} <- attributes, do: id do
+      [] ->
+        {:ok, attributes}
+
+      unknown ->
+        {:error,
+         "unknown attributes: #{inspect(unknown)}; call get_project to list this project's attribute ids"}
+    end
+  end
+
+  defp check_settable(context, project, attributes) do
+    forbidden =
+      for {id, %Attribute{is_restricted: true} = attribute, _value} <- attributes,
+          not Helpers.can_set_restricted_attribute?(context, project, attribute),
+          do: id
 
     cond do
-      not Helpers.can_create_media?(context, project) ->
-        {:error, "not authorized to create incidents in this project"}
-
-      not is_map(Map.get(args, "attributes", %{})) ->
-        {:error, "attributes must be a map of attribute id to value"}
-
-      unknown_attributes != [] ->
-        {:error,
-         "unknown attributes: #{inspect(unknown_attributes)}; call get_project to list this project's attribute ids"}
-
-      Enum.any?(attribute_values, fn {key, _} ->
-        match?(%Attribute{type: :multi_users}, Attribute.get_attribute(key, project: project))
-      end) ->
+      Enum.any?(attributes, &match?({_, %Attribute{type: :multi_users}, _}, &1)) ->
         {:error,
          "assignees can't be set when creating an incident; create it, then set them with update_incident_attribute"}
 
-      forbidden_restricted_attributes != [] ->
+      forbidden != [] ->
         {:error,
-         "only project owners and managers can set restricted attributes: #{inspect(forbidden_restricted_attributes)}"}
+         "only project owners and managers can set restricted attributes: #{inspect(forbidden)}"}
 
       true ->
-        media_params =
-          attribute_values
-          |> Enum.reduce(%{}, fn {key, value}, acc ->
-            Material.generate_attribute_change_params(
-              Attribute.get_attribute(key, project: project),
-              value,
-              project,
-              acc
-            )
-          end)
-          |> Map.put("project_id", project.id)
-          |> then(fn params ->
-            case Map.get(args, "urls") do
-              nil -> params
-              urls when is_list(urls) -> Map.put(params, "urls", Jason.encode!(urls))
-              _ -> params
-            end
-          end)
-          |> then(fn params ->
-            case Map.get(args, "geolocation") do
-              nil -> params
-              location -> Map.put(params, "location", location)
-            end
-          end)
+        :ok
+    end
+  end
 
-        case Material.create_media_audited(context.actor, media_params) do
-          {:ok, media} ->
-            media = Platform.Repo.preload(media, [:project, :versions])
+  defp urls(args) do
+    case args["urls"] || [] do
+      urls when is_list(urls) ->
+        with :ok <- Helpers.validate_urls(urls), do: {:ok, urls}
 
-            Auditor.log(
-              :media_created,
-              Map.merge(%{media_slug: media.slug, via: "mcp"}, Context.audit_metadata(context))
-            )
+      _ ->
+        {:error, "urls must be an array of URLs"}
+    end
+  end
 
-            {:ok, %{incident: APISerialization.incident_summary(media)}}
+  defp put_location(params, nil), do: params
+  defp put_location(params, location), do: Map.put(params, "location", location)
 
-          {:error, changeset} ->
-            {:error, Helpers.changeset_errors(changeset)}
-        end
+  defp create(context, params) do
+    case Material.create_media_audited(context.actor, params) do
+      {:ok, media} ->
+        media = Platform.Repo.preload(media, [:project, :versions])
+
+        Auditor.log(
+          :media_created,
+          Map.merge(%{media_slug: media.slug, via: "mcp"}, Context.audit_metadata(context))
+        )
+
+        {:ok, %{incident: APISerialization.incident_summary(media)}}
+
+      {:error, changeset} ->
+        {:error, Helpers.changeset_errors(changeset)}
     end
   end
 end

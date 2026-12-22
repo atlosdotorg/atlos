@@ -368,6 +368,27 @@ defmodule PlatformWeb.MCPTest do
     assert error =~ "at least 8"
   end
 
+  test "create_incident attaches URLs, and refuses ones it can't use" do
+    project = project_fixture()
+    token = api_token_fixture(%{project_id: project.id, permissions: [:read, :comment, :edit]})
+    args = %{"description" => "An incident with links", "sensitive" => ["Not Sensitive"]}
+
+    for {urls, message} <- [
+          {"https://example.com/a", "must be an array"},
+          {["https://example.com/a", "example"], "not valid URLs"},
+          {[1], "not valid URLs"}
+        ] do
+      assert tool_error(token, "create_incident", Map.put(args, "urls", urls)) =~ message
+    end
+
+    assert Material.list_media() == []
+
+    urls = ["https://example.com/a", "https://example.com/b"]
+    created = call_tool!(token, "create_incident", Map.put(args, "urls", urls))["incident"]
+    media = Material.get_media!(created["id"]) |> Platform.Repo.preload(:versions)
+    assert media.versions |> Enum.map(& &1.source_url) |> Enum.sort() == urls
+  end
+
   test "update_incident_attribute updates core, custom, and restricted attributes" do
     project = project_fixture()
     token = api_token_fixture(%{project_id: project.id, permissions: [:read, :comment, :edit]})
