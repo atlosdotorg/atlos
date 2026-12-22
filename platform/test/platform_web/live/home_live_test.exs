@@ -85,6 +85,16 @@ defmodule PlatformWeb.HomeLiveTest do
     assert explanations.() == []
   end
 
+  test "updates can be restricted to a user's own, however many newer ones there are", %{user: user} do
+    media = media_fixture(%{}, for_user: user)
+    author = Platform.AccountsFixtures.user_fixture()
+    for i <- 1..2, do: comment(media, author, "theirs #{i}")
+    for i <- 1..5, do: comment(media, user, "mine #{i}")
+
+    updates = Updates.get_latest_viewable_updates([media], user, 3, restrict_to_user: author)
+    assert Enum.map(updates[media.id], & &1.explanation) == ["theirs 2", "theirs 1"]
+  end
+
   test "recently updated media are ordered by their latest update", %{user: user} do
     [a, b, c] = for _ <- 1..3, do: media_fixture(%{}, for_user: user)
     for m <- [b, a, c, a], do: comment(m, user, "hi")
