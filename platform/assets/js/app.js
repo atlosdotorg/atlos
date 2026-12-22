@@ -48,6 +48,24 @@ Hooks.CanTriggerLiveViewEvent = {
         )
     }
 };
+Hooks.GlobalSearch = {
+    // The search results are only loaded once the search dialog is opened
+    load() {
+        this.pushEventTo(this.el, "open", {});
+    },
+    loadIfOpen() {
+        if (this.el.hasAttribute("data-open")) {
+            this.load();
+        }
+    },
+    mounted() {
+        this.el.addEventListener("globalsearch:open", () => this.load());
+        this.loadIfOpen(); // It might have been opened before we were connected
+    },
+    reconnected() {
+        this.loadIfOpen();
+    }
+}
 Hooks.ScrollToTop = {
     mounted() {
         this.el.addEventListener("click", e => {

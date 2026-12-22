@@ -159,6 +159,69 @@ defmodule PlatformWeb.HomeLiveTest do
     assert view |> element("#feed-load-more") |> render_click() |> shown.() == slugs
   end
 
+  test "finds incidents whose latest update is much older than others'", %{user: user} do
+    [quiet1, quiet2, busy] = for _ <- 1..3, do: media_fixture(%{}, for_user: user)
+    Repo.delete_all(Update)
+
+    time = &NaiveDateTime.add(~N[2024-01-01 00:00:00], &1)
+    comment(quiet1, user, "oldest", %{inserted_at: time.(0)})
+    comment(quiet2, user, "older", %{inserted_at: time.(1)})
+    {:ok, _} = Material.subscribe_user(quiet1, user)
+
+    now = time.(0)
+
+    Repo.insert_all(
+      Update,
+      for i <- 1..1100 do
+        %{
+          id: Ecto.UUID.generate(),
+          type: :comment,
+          media_id: busy.id,
+          user_id: user.id,
+          # Several updates in each second, so that there are ties
+          inserted_at: time.(100 + div(i, 10)),
+          updated_at: now
+        }
+      end
+    )
+
+    list = fn opts ->
+      [for_user: user] |> Keyword.merge(opts) |> Material.list_recently_updated_media_ids()
+    end
+
+    ids = [busy.id, quiet2.id, quiet1.id]
+
+    assert Enum.map(list.([]), &elem(&1, 0)) == ids
+    assert {busy.id, time.(210)} == hd(list.(limit: 1))
+    assert Enum.map(list.(limit: 2), &elem(&1, 0)) == Enum.take(ids, 2)
+    assert Enum.map(list.(limit: 2, offset: 1), &elem(&1, 0)) == Enum.drop(ids, 1)
+    assert Enum.map(list.(restrict_to_user: user), &elem(&1, 0)) == ids
+    assert [{quiet1.id, time.(0)}] == list.(limit_to_subscriptions: true)
+    assert [] == list.(limit_to_assignments: true)
+    assert [{quiet2.id, time.(1)}] == list.(restrict_to_project_id: quiet2.project_id)
+  end
+
+  test "only searches once the search palette is opened", %{conn: conn, user: user} do
+    media = media_fixture(%{attr_description: "a searchable description"}, for_user: user)
+    {:ok, view, _} = live(conn, "/projects")
+
+    refute view |> element("#globalsearch") |> render() =~ media.slug
+
+    assert view |> element("#globalsearch") |> render_hook("open", %{}) =~ media.slug
+
+    search = fn query ->
+      view |> element("#globalsearch-form") |> render_change(%{"query" => query})
+      view |> element("#globalsearch") |> render()
+    end
+
+    assert search.("nonexistent") =~ "No results found"
+    assert search.("searchable") =~ media.slug
+
+    # Opening it again keeps the query
+    search.("nonexistent")
+    assert view |> element("#globalsearch") |> render_hook("open", %{}) =~ "No results found"
+  end
+
   # The search palette is on every page, and also lists recent updates
   defp without_search(html) do
     html |> Floki.parse_document!() |> Floki.filter_out("#globalsearch") |> Floki.raw_html()
