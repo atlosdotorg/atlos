@@ -34,7 +34,10 @@ defmodule PlatformWeb.UpdatesLive.PaginatedMediaUpdateFeed do
       )
       |> Permissions.filter_to_viewable_media(user)
 
-    updates = Platform.Updates.get_latest_viewable_updates(media, user, 3)
+    updates =
+      Platform.Updates.get_latest_viewable_updates(media, user, 3,
+        restrict_to_user: socket.assigns.restrict_to_user
+      )
 
     Enum.map(media, fn m -> %{m | updates: updates |> Map.get(m.id, []) |> Enum.reverse()} end)
   end

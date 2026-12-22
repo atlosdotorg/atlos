@@ -96,6 +96,35 @@ window.scrollToTop = () => {
     window.scrollTo(0, 0);
 }
 
+// Used by modals and the table view to compute offsets. Measuring forces the browser to lay out the
+// entire page, which is slow for large tables, so we only measure again if the window is resized.
+// Alpine uses this as soon as it starts, so it must be defined before then.
+let _scrollbarWidth = null;
+window.addEventListener("resize", () => { _scrollbarWidth = null; });
+window.getScrollbarWidth = () => {
+    if (_scrollbarWidth !== null) {
+        return _scrollbarWidth;
+    }
+
+    // Creating a temporary div with scroll
+    let outer = document.createElement("div");
+    outer.style.visibility = "hidden";
+    outer.style.overflow = "scroll";
+    document.body.appendChild(outer);
+
+    // Creating a child div
+    let inner = document.createElement("div");
+    outer.appendChild(inner);
+
+    // Calculating scrollbar width
+    _scrollbarWidth = (outer.offsetWidth - inner.offsetWidth);
+
+    // Removing the divs
+    outer.parentNode.removeChild(outer);
+
+    return _scrollbarWidth;
+}
+
 let csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content");
 let liveSocket = new LiveSocket("/live", Socket, {
     dom: {
@@ -309,34 +338,6 @@ function debounce(func, timeout = 25) {
         clearTimeout(timer);
         timer = setTimeout(() => { func.apply(this, args); }, timeout);
     };
-}
-
-// Used by modals and the table view to compute offsets. Measuring forces the browser to lay out the
-// entire page, which is slow for large tables, so we only measure again if the window is resized.
-let _scrollbarWidth = null;
-window.addEventListener("resize", () => { _scrollbarWidth = null; });
-window.getScrollbarWidth = () => {
-    if (_scrollbarWidth !== null) {
-        return _scrollbarWidth;
-    }
-
-    // Creating a temporary div with scroll
-    let outer = document.createElement("div");
-    outer.style.visibility = "hidden";
-    outer.style.overflow = "scroll";
-    document.body.appendChild(outer);
-
-    // Creating a child div
-    let inner = document.createElement("div");
-    outer.appendChild(inner);
-
-    // Calculating scrollbar width
-    _scrollbarWidth = (outer.offsetWidth - inner.offsetWidth);
-
-    // Removing the divs
-    outer.parentNode.removeChild(outer);
-
-    return _scrollbarWidth;
 }
 
 window.stopBodyScroll = () => {
