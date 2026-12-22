@@ -12,6 +12,9 @@ defmodule PlatformWeb.SearchLive.SearchComponent do
 
   alias Platform.GlobalSearch
 
+  # The results can be large, and we don't need them once they've been rendered
+  def mount(socket), do: {:ok, socket, temporary_assigns: [results: %{}]}
+
   def update(assigns, socket) do
     socket =
       socket

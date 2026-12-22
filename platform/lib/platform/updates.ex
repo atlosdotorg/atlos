@@ -552,11 +552,14 @@ defmodule Platform.Updates do
 
   @doc """
   Loads the given media's most recent updates that are visible to the user, as a map from media ID to
-  a list of updates (newest first).
+  a list of updates (newest first). Use the `:restrict_to_user` option to only include updates made by
+  the given user.
   """
-  def get_latest_viewable_updates([], _user, _count), do: %{}
+  def get_latest_viewable_updates(media_list, user, count, opts \\ [])
 
-  def get_latest_viewable_updates(media_list, %User{} = user, count) do
+  def get_latest_viewable_updates([], _user, _count, _opts), do: %{}
+
+  def get_latest_viewable_updates(media_list, %User{} = user, count, opts) do
     # Whether hidden updates are visible depends on the user's role in each project. We load enough
     # hidden and non-hidden updates to cover either case, and leave the decision to `Permissions`.
     ranked =
@@ -571,6 +574,12 @@ defmodule Platform.Updates do
             )
         }
       )
+      |> then(fn query ->
+        case Keyword.get(opts, :restrict_to_user) do
+          nil -> query
+          %User{id: author_id} -> where(query, [u], u.user_id == ^author_id)
+        end
+      end)
 
     media_by_id = Map.new(media_list, &{&1.id, &1})
 

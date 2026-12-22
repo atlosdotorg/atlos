@@ -47,7 +47,7 @@ defmodule PlatformWeb.HomeLiveTest do
 
     {:ok, view, _} = live(conn, "/home")
     feed = view |> element("#feed-load-more") |> has_element?()
-    html = render(view)
+    html = view |> render() |> without_search()
 
     assert feed
     refute html =~ "comment number 2"
@@ -83,6 +83,18 @@ defmodule PlatformWeb.HomeLiveTest do
 
     set_role(media, user, :data_only_viewer)
     assert explanations.() == []
+  end
+
+  test "updates can be restricted to a user's own, however many newer ones there are", %{
+    user: user
+  } do
+    media = media_fixture(%{}, for_user: user)
+    author = Platform.AccountsFixtures.user_fixture()
+    for i <- 1..2, do: comment(media, author, "theirs #{i}")
+    for i <- 1..5, do: comment(media, user, "mine #{i}")
+
+    updates = Updates.get_latest_viewable_updates([media], user, 3, restrict_to_user: author)
+    assert Enum.map(updates[media.id], & &1.explanation) == ["theirs 2", "theirs 1"]
   end
 
   test "recently updated media are ordered by their latest update", %{user: user} do
@@ -124,7 +136,7 @@ defmodule PlatformWeb.HomeLiveTest do
     {:dictionary, dictionary} = Process.info(view.pid, :dictionary)
 
     refute Enum.any?(dictionary, fn {key, _} ->
-             match?({Projects, _, _, _}, key) or match?({Material.Attribute, _, _, _}, key)
+             is_tuple(key) and elem(key, 0) in [Projects, Material.Attribute]
            end)
 
     # The page remains intact and usable
@@ -138,10 +150,18 @@ defmodule PlatformWeb.HomeLiveTest do
 
     {:ok, view, html} = live(conn, "/home")
     slugs = Enum.map(media, & &1.slug)
-    shown = fn html -> Regex.scan(~r/comment on (\w+)/, html) |> Enum.map(&List.last/1) end
+
+    shown = fn html ->
+      Regex.scan(~r/comment on (\w+)/, without_search(html)) |> Enum.map(&List.last/1)
+    end
 
     assert shown.(html) == Enum.take(slugs, 50)
     assert view |> element("#feed-load-more") |> render_click() |> shown.() == slugs
+  end
+
+  # The search palette is on every page, and also lists recent updates
+  defp without_search(html) do
+    html |> Floki.parse_document!() |> Floki.filter_out("#globalsearch") |> Floki.raw_html()
   end
 
   defp set_role(media, user, role) do
