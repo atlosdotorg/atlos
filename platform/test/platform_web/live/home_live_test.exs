@@ -85,7 +85,9 @@ defmodule PlatformWeb.HomeLiveTest do
     assert explanations.() == []
   end
 
-  test "updates can be restricted to a user's own, however many newer ones there are", %{user: user} do
+  test "updates can be restricted to a user's own, however many newer ones there are", %{
+    user: user
+  } do
     media = media_fixture(%{}, for_user: user)
     author = Platform.AccountsFixtures.user_fixture()
     for i <- 1..2, do: comment(media, author, "theirs #{i}")
