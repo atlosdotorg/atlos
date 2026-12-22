@@ -30,7 +30,12 @@ config :platform, PlatformWeb.Endpoint,
   url: [host: "localhost"],
   render_errors: [view: PlatformWeb.ErrorView, accepts: ~w(html json), layout: false],
   pubsub_server: Platform.PubSub,
-  live_view: [signing_salt: "ZesKOiEA"]
+  live_view: [
+    signing_salt: "ZesKOiEA",
+    # Loading a page leaves a lot of garbage in its process, which is freed once it has been idle for
+    # this long
+    hibernate_after: 3_000
+  ]
 
 # Configures the mailer
 #
