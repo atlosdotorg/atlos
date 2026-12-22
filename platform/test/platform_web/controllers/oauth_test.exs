@@ -431,9 +431,6 @@ defmodule PlatformWeb.OAuthTest do
       assert OAuth.authenticate_access_token(tokens["access_token"]) == :error
       assert {:ok, _, _} = OAuth.authenticate_access_token(new_tokens["access_token"])
 
-      assert json_response(refresh.(tokens["refresh_token"], %{}), 400)["error"] ==
-               "invalid_grant"
-
       # Scopes can be narrowed, but not widened
       narrowed = json_response(refresh.(new_tokens["refresh_token"], %{"scope" => "read"}), 200)
       assert narrowed["scope"] == "read"
@@ -441,6 +438,48 @@ defmodule PlatformWeb.OAuthTest do
       assert json_response(refresh.(narrowed["refresh_token"], %{"scope" => "read edit"}), 400)[
                "error"
              ] == "invalid_scope"
+    end
+
+    test "a refresh can be retried briefly; other reuse revokes the grant" do
+      user = user_fixture()
+      project_fixture(%{}, owner: user)
+      {client_id, tokens} = connect_client(user)
+      first = tokens["refresh_token"]
+
+      # A retry, such as after a lost response, gets the same tokens
+      {:ok, second} = OAuth.refresh(client_id, first)
+      {:ok, retried} = OAuth.refresh(client_id, first)
+      assert retried.access_token == second.access_token
+      assert retried.refresh_token == second.refresh_token
+      assert {:ok, _, _} = OAuth.authenticate_access_token(second.access_token)
+
+      # Another client can't use the token, or revoke the grant with it
+      assert {:error, "invalid_grant", _} = OAuth.refresh(register_client(), first)
+      assert {:ok, _, _} = OAuth.authenticate_access_token(second.access_token)
+
+      # Once the tokens have moved on, reuse revokes the grant, however recent
+      {:ok, third} = OAuth.refresh(client_id, second.refresh_token)
+      assert {:error, "invalid_grant", _} = OAuth.refresh(client_id, first)
+      assert OAuth.authenticate_access_token(third.access_token) == :error
+      assert {:error, "invalid_grant", _} = OAuth.refresh(client_id, third.refresh_token)
+      assert OAuth.list_active_grants(user) == []
+    end
+
+    test "reusing a refresh token after the retry period revokes only its grant" do
+      user = user_fixture()
+      project_fixture(%{}, owner: user)
+      {client_id, tokens} = connect_client(user)
+      {_, other_tokens} = connect_client(user)
+
+      {:ok, second} = OAuth.refresh(client_id, tokens["refresh_token"])
+
+      Repo.update_all(OAuth.UsedRefreshToken,
+        set: [used_at: DateTime.utc_now() |> DateTime.add(-31) |> DateTime.truncate(:second)]
+      )
+
+      assert {:error, "invalid_grant", _} = OAuth.refresh(client_id, tokens["refresh_token"])
+      assert OAuth.authenticate_access_token(second.access_token) == :error
+      assert {:ok, _, _} = OAuth.authenticate_access_token(other_tokens["access_token"])
     end
 
     test "revocation disables the grant" do
