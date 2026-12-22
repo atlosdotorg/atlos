@@ -4,7 +4,6 @@ defmodule Platform.Repo.Migrations.RestoreForeignKeyIndexes do
   # The UUID primary key migrations (2023-09) recreated these foreign key columns but not their
   # indexes, so every preload of updates/versions and every per-user feed was a sequential scan.
   @disable_ddl_transaction true
-  @disable_migration_lock true
 
   def change do
     create_if_not_exists index(:updates, [:media_id, :inserted_at], concurrently: true)

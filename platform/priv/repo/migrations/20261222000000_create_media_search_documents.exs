@@ -13,8 +13,8 @@ defmodule Platform.Repo.Migrations.CreateMediaSearchDocuments do
   #
   # We run outside a transaction so that we don't block writes to `media` during the backfill. The
   # trigger is created first, so concurrent edits are captured; every step is safe to re-run.
+  # (Migrations are still serialized between containers, by the advisory lock in `config.exs`.)
   @disable_ddl_transaction true
-  @disable_migration_lock true
 
   @batch_size 500
 
@@ -85,15 +85,24 @@ defmodule Platform.Repo.Migrations.CreateMediaSearchDocuments do
     $$
     """)
 
-    execute("DROP TRIGGER IF EXISTS media_search_document_refresh ON media")
-
+    # If we're re-running after an interruption, keep the existing trigger: if it were dropped and
+    # recreated, edits in between wouldn't be captured, and the backfill skips existing documents.
     execute("""
-    CREATE TRIGGER media_search_document_refresh
-    AFTER INSERT OR UPDATE OF
-      slug, attr_description, attr_more_info, attr_general_location, attr_status,
-      attr_restrictions, attr_sensitive, project_attributes, auto_metadata
-    ON media
-    FOR EACH ROW EXECUTE FUNCTION refresh_media_search_document()
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_trigger
+        WHERE tgname = 'media_search_document_refresh' AND tgrelid = 'media'::regclass
+      ) THEN
+        CREATE TRIGGER media_search_document_refresh
+        AFTER INSERT OR UPDATE OF
+          slug, attr_description, attr_more_info, attr_general_location, attr_status,
+          attr_restrictions, attr_sensitive, project_attributes, auto_metadata
+        ON media
+        FOR EACH ROW EXECUTE FUNCTION refresh_media_search_document();
+      END IF;
+    END
+    $$
     """)
 
     flush()
@@ -154,6 +163,8 @@ defmodule Platform.Repo.Migrations.CreateMediaSearchDocuments do
           WHERE $1::uuid IS NULL OR m.id > $1::uuid
           ORDER BY m.id
           LIMIT #{@batch_size}
+          -- Prevents incidents from being deleted while we index them
+          FOR KEY SHARE
         ), inserted AS (
           INSERT INTO media_search_documents (media_id, body, searchable)
           SELECT m.id, media_search_body(m), media_search_vector(m)

@@ -15,6 +15,10 @@ config :platform,
 # scans over the GIN index on `searchable`, which reads the whole table (and its TOAST) per search.
 config :platform, Platform.Repo, parameters: [random_page_cost: "1.1"]
 
+# Several containers may start (and migrate) at once. Unlike the default table lock, an advisory lock
+# also works for migrations that create indexes concurrently.
+config :platform, Platform.Repo, migration_lock: :pg_advisory_lock
+
 # Feature flags
 config :platform, :features,
   custom_project_attributes: true,
