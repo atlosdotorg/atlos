@@ -44,7 +44,7 @@ When you connect this way, the assistant acts as you. Its comments and edits app
 | Data-only viewer | Read, but not the activity feed (just like in Atlos itself) |
 
 {{< callout type="info" >}}
-You can see and disconnect your connected assistants at any time from the **Connected Apps** section of your [account settings](https://platform.atlos.org/settings). Disconnecting takes effect immediately. If you're removed from a project, your assistants lose access to it too.
+You can see and disconnect your connected assistants at any time from the **Connected Apps** section of your [account settings](https://platform.atlos.org/settings). Disconnecting takes effect immediately. Changing or resetting your password disconnects all of them. If you're removed from a project, your assistants lose access to it too.
 {{< /callout >}}
 
 ### Use an API token

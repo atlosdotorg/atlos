@@ -407,12 +407,7 @@ defmodule Platform.Accounts do
 
     Ecto.Multi.new()
     |> Ecto.Multi.update(:user, changeset)
-    |> Ecto.Multi.delete_all(:tokens, UserToken.user_and_contexts_query(user, :all))
-    |> Repo.transaction()
-    |> case do
-      {:ok, %{user: user}} -> {:ok, user}
-      {:error, :user, changeset, _} -> {:error, changeset}
-    end
+    |> end_all_access_and_commit(user)
   end
 
   ## Session
@@ -433,6 +428,11 @@ defmodule Platform.Accounts do
     {:ok, query} = UserToken.verify_session_token_query(token)
     Repo.one(query) |> Repo.preload(@user_preloaded_fields)
   end
+
+  @doc """
+  The ID that identifies a session's LiveView sockets, for disconnecting them.
+  """
+  def live_socket_id(session_token), do: "users_sessions:#{Base.url_encode64(session_token)}"
 
   @doc """
   Deletes the signed token with the given context.
@@ -550,11 +550,29 @@ defmodule Platform.Accounts do
   def reset_user_password(user, attrs) do
     Ecto.Multi.new()
     |> Ecto.Multi.update(:user, User.password_changeset(user, attrs))
-    |> Ecto.Multi.delete_all(:tokens, UserToken.user_and_contexts_query(user, :all))
+    |> end_all_access_and_commit(user)
+  end
+
+  # When a user's password changes, whoever had access before loses it: every
+  # session (including pages that are already open) and connected application.
+  defp end_all_access_and_commit(multi, user) do
+    multi
+    |> Ecto.Multi.delete_all(
+      :tokens,
+      UserToken.user_and_contexts_query(user, :all) |> select([t], t)
+    )
+    |> Ecto.Multi.run(:oauth, fn _repo, _changes -> {:ok, Platform.OAuth.revoke_all(user)} end)
     |> Repo.transaction()
     |> case do
-      {:ok, %{user: user}} -> {:ok, user}
-      {:error, :user, changeset, _} -> {:error, changeset}
+      {:ok, %{user: user, tokens: {_, tokens}}} ->
+        for %{context: "session", token: token} <- tokens do
+          PlatformWeb.Endpoint.broadcast(live_socket_id(token), "disconnect", %{})
+        end
+
+        {:ok, user}
+
+      {:error, :user, changeset, _} ->
+        {:error, changeset}
     end
   end
 

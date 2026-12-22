@@ -890,6 +890,49 @@ defmodule PlatformWeb.OAuthTest do
       assert Platform.Material.get_media!(media.id).attr_restrictions == ["Frozen"]
     end
 
+    test "changing or resetting a password ends all of the user's access" do
+      new_password = %{password: "a new valid password"}
+
+      for change <- [
+            &Platform.Accounts.update_user_password(&1, valid_user_password(), new_password),
+            &Platform.Accounts.reset_user_password(&1, new_password)
+          ] do
+        [user, other] =
+          for _ <- 1..2 do
+            user = user_fixture()
+            project_fixture(%{}, owner: user)
+            user
+          end
+
+        {client_id, tokens} = connect_client(user)
+        {_, other_tokens} = connect_client(other)
+        pending_code = approve(user, client_id)
+
+        # A page that's already open
+        conn = build_conn() |> log_in_user(user)
+        {:ok, _, _} = live(conn, "/settings")
+        socket_id = Platform.Accounts.live_socket_id(get_session(conn, :user_token))
+        PlatformWeb.Endpoint.subscribe(socket_id)
+
+        # A failed attempt changes nothing
+        assert {:error, _} = Platform.Accounts.reset_user_password(user, %{password: "short"})
+        assert {:ok, _, _} = OAuth.authenticate_access_token(tokens["access_token"])
+
+        assert {:ok, _} = change.(user)
+
+        assert json_response(rpc(tokens["access_token"], "ping", %{}), 401)
+        assert {:error, "invalid_grant", _} = OAuth.refresh(client_id, tokens["refresh_token"])
+        assert json_response(exchange(client_id, pending_code), 400)
+        assert OAuth.list_active_grants(user) == []
+
+        assert_receive %Phoenix.Socket.Broadcast{event: "disconnect", topic: ^socket_id}
+        assert {:error, {:redirect, %{to: "/users/log_in"}}} = live(conn, "/settings")
+
+        # Other users are unaffected
+        assert {:ok, _, _} = OAuth.authenticate_access_token(other_tokens["access_token"])
+      end
+    end
+
     test "users can list and revoke their grants" do
       user = user_fixture()
       project_fixture(%{}, owner: user)

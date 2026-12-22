@@ -499,4 +499,18 @@ defmodule Platform.OAuth do
         {:error, :not_found}
     end
   end
+
+  @doc """
+  Revoke all of the user's grants, along with any authorization codes that
+  haven't been exchanged yet.
+  """
+  def revoke_all(%User{} = user) do
+    from(c in AuthorizationCode, where: c.user_id == ^user.id and is_nil(c.used_at))
+    |> Repo.update_all(set: [used_at: now()])
+
+    from(g in Grant, where: g.user_id == ^user.id and is_nil(g.revoked_at))
+    |> Repo.update_all(set: [revoked_at: now()])
+
+    :ok
+  end
 end
