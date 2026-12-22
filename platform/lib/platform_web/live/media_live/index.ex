@@ -3,6 +3,7 @@ defmodule PlatformWeb.MediaLive.Index do
   use PlatformWeb, :live_view
   alias Platform.Material
   alias Platform.Material.Attribute
+  alias Platform.Permissions
 
   def mount(_params, _session, socket) do
     {:ok,
@@ -34,9 +35,12 @@ defmodule PlatformWeb.MediaLive.Index do
 
     membership_id = if is_nil(membership), do: nil, else: membership.id
 
-    # Update the user's prefered incident display, if necessary
+    # Update the user's prefered incident display, if necessary. The task must not refer to the socket:
+    # that would copy all of the incidents on the page into its memory.
+    current_user = socket.assigns.current_user
+
     Task.start(fn ->
-      Platform.Accounts.update_user_preferences(socket.assigns.current_user, %{
+      Platform.Accounts.update_user_preferences(current_user, %{
         active_incidents_tab: display,
         active_project_membership_id: membership_id,
         active_incidents_tab_params: params,
@@ -198,45 +202,53 @@ defmodule PlatformWeb.MediaLive.Index do
   defp apply_bulk_action(socket, selection, action, during_message, result_message) do
     main_process = self()
 
+    # Only capture what we need: everything that the closures refer to is copied into the task of each
+    # incident, and the socket holds all of the incidents on the page.
+    current_user = socket.assigns.current_user
+    changeset = socket.assigns.changeset
+    visible_ids = Enum.map(socket.assigns.media, & &1.id)
+
     socket
     |> assign(:bulk_background_task_name, during_message)
     |> assign_async(:bulk_background_task, fn ->
       # Action should return :ok or :error
-      media =
+      media_ids =
         case Jason.decode(selection) do
           {:ok, %{"all" => true}} ->
             {query, _pagination_options} =
               Material.MediaSearch.search_query(
                 Material.Media,
-                socket.assigns.changeset,
-                socket.assigns.current_user
+                changeset,
+                current_user
               )
 
-            Platform.Material.query_media(
-              query
-              |> Material.MediaSearch.filter_viewable(socket.assigns.current_user),
-              for_user: socket.assigns.current_user
-            )
+            query
+            |> Material.MediaSearch.filter_viewable(current_user)
+            |> Material.query_media_ids(for_user: current_user)
 
           {:ok, x} when is_list(x) ->
-            socket.assigns.media
-            |> Enum.filter(&Enum.member?(x, to_string(&1.id)))
+            Enum.filter(visible_ids, &Enum.member?(x, &1))
 
           _ ->
             []
         end
 
-      if Enum.empty?(media) do
+      if Enum.empty?(media_ids) do
         raise PlatformWeb.Errors.BadRequest, "No media selected"
       end
 
       results =
         Enum.to_list(
           Task.async_stream(
-            media,
-            fn item ->
+            media_ids,
+            fn media_id ->
               try do
-                action.(item)
+                # Loaded one at a time, right before it's changed, so that we work with current data
+                media = Material.get_media_for_edit!(media_id)
+
+                if Permissions.can_view_media?(current_user, media),
+                  do: action.(media),
+                  else: :error
               rescue
                 _error ->
                   :error
@@ -265,6 +277,8 @@ defmodule PlatformWeb.MediaLive.Index do
   end
 
   def handle_event("bulk_apply_tag", %{"tag" => tag, "selection" => selection}, socket) do
+    current_user = socket.assigns.current_user
+
     {:noreply,
      socket
      |> apply_bulk_action(
@@ -276,7 +290,7 @@ defmodule PlatformWeb.MediaLive.Index do
            case Platform.Material.update_media_attribute_audited(
                   media,
                   Platform.Material.Attribute.get_attribute(:tags),
-                  socket.assigns.current_user,
+                  current_user,
                   %{"attr_tags" => (media.attr_tags || []) ++ [tag]}
                 ) do
              {:ok, _} -> :ok
@@ -290,6 +304,8 @@ defmodule PlatformWeb.MediaLive.Index do
   end
 
   def handle_event("bulk_apply_status", %{"status" => status, "selection" => selection}, socket) do
+    current_user = socket.assigns.current_user
+
     {:noreply,
      socket
      |> apply_bulk_action(
@@ -301,7 +317,7 @@ defmodule PlatformWeb.MediaLive.Index do
            case Platform.Material.update_media_attribute_audited(
                   media,
                   Platform.Material.Attribute.get_attribute(:status),
-                  socket.assigns.current_user,
+                  current_user,
                   %{"attr_status" => status}
                 ) do
              {:ok, _} -> :ok
@@ -326,6 +342,10 @@ defmodule PlatformWeb.MediaLive.Index do
             "You don't have permission to add media to this project."
     end
 
+    current_user = socket.assigns.current_user
+    # What the auditor needs from the socket
+    audit_context = %{assigns: Map.take(socket.assigns, [:current_user, :remote_ip])}
+
     {:noreply,
      socket
      |> apply_bulk_action(
@@ -334,7 +354,7 @@ defmodule PlatformWeb.MediaLive.Index do
          case Material.copy_media_to_project_audited(
                 media,
                 project,
-                socket.assigns.current_user
+                current_user
               ) do
            {:ok, new_media} ->
              Platform.Auditor.log(
@@ -344,7 +364,7 @@ defmodule PlatformWeb.MediaLive.Index do
                  destination: project.id,
                  destination_media_slug: new_media.slug
                },
-               socket
+               audit_context
              )
 
              :ok

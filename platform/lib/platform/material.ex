@@ -360,6 +360,40 @@ defmodule Platform.Material do
     do: Repo.get(Media |> hydrate_media_query(opts), id) |> link_updates_to_media()
 
   @doc """
+  Gets a single media with only what is needed to edit it or to check permissions: its project and
+  assignments, but not its versions or updates (of which there can be hundreds).
+
+  Raises `Ecto.NoResultsError` if the Media does not exist.
+
+  Options:
+  - lock: true to lock the row until the end of the transaction, so that concurrent edits of the same
+    media wait for each other (this does not block reads, or inserts that reference the media)
+  """
+  def get_media_for_edit!(id, opts \\ []) do
+    media =
+      Media
+      |> preload_media_assignees()
+      |> then(fn q ->
+        if Keyword.get(opts, :lock, false), do: lock(q, "FOR NO KEY UPDATE"), else: q
+      end)
+      |> Repo.get!(id)
+
+    # Projects can have hundreds of attribute definitions, so we go through the project cache (which
+    # permission checks use as well) instead of preloading.
+    %{media | project: Projects.get_project(media.project_id)}
+  end
+
+  @doc """
+  Like `query_media/2`, but only returns the IDs of the media.
+  """
+  def query_media_ids(query \\ Media, opts \\ []) do
+    _query_media(query, Keyword.put(opts, :hydrate, false))
+    |> exclude(:select)
+    |> select([m], m.id)
+    |> Repo.all()
+  end
+
+  @doc """
   Creates a media.
 
   ## Examples
@@ -935,7 +969,7 @@ defmodule Platform.Material do
       # Preload all the information we need to copy over; the changeset will
       # break if we don't preload all the associations, even though there aren't
       # any at this point.
-      new_media = get_media!(new_media.id)
+      new_media = get_media_for_edit!(new_media.id)
 
       # Rip through all the old attributes, and try to copy them to the new media
       new_proj_attributes = Attribute.active_attributes(project: destination)
@@ -1248,11 +1282,17 @@ defmodule Platform.Material do
   end
 
   def update_media_attributes(media, attributes, attrs, opts \\ []) do
-    result =
-      change_media_attributes(media, attributes, attrs, opts)
-      |> Repo.update()
+    change_media_attributes(media, attributes, attrs, opts)
+    |> update_media_attributes_from_changeset(attributes)
+  end
 
-    invalidate_attribute_values_cache()
+  defp update_media_attributes_from_changeset(changeset, attributes) do
+    result = Repo.update(changeset)
+
+    # The cache only holds the values of multi-selects, and is expensive to rebuild
+    if Enum.any?(attributes, &(&1.type == :multi_select)) do
+      invalidate_attribute_values_cache()
+    end
 
     result
   end
@@ -1318,7 +1358,7 @@ defmodule Platform.Material do
   """
   def update_media_attributes_audited(media, attributes, attrs, opts \\ []) do
     # Get the most recent version of the media
-    media = get_media!(media.id)
+    media = get_media_for_edit!(media.id)
 
     # Verify that either a user or an API token is provided
     user = Keyword.get(opts, :user, nil)
@@ -1345,8 +1385,10 @@ defmodule Platform.Material do
         res =
           Repo.transaction(fn ->
             # In the transaction, we need to make sure we don't have any stale data
-            # in the media_changeset, so we reload the media and recompute the changeset
-            media = get_media!(media.id)
+            # in the media_changeset, so we reload the media and recompute the changeset. We also lock
+            # it: all project attributes are written together, so if someone else edited a different
+            # attribute between our read and our write, we would undo their change.
+            media = get_media_for_edit!(media.id, lock: true)
 
             media_changeset =
               change_media_attributes(media, attributes, attrs, user: user, api_token: api_token)
@@ -1360,15 +1402,17 @@ defmodule Platform.Material do
                 attrs
               )
 
+            # Must be checked before we post the update
+            is_first_interaction = !is_nil(user) && !Updates.has_interacted?(media, user)
+
             if Keyword.get(opts, :post_updates, true) do
               {:ok, _} = Updates.create_update_from_changeset(update_changeset)
             end
 
-            {:ok, res} =
-              update_media_attributes(media, attributes, attrs, user: user, api_token: api_token)
+            {:ok, res} = update_media_attributes_from_changeset(media_changeset, attributes)
 
-            if !is_nil(user) do
-              Updates.subscribe_if_first_interaction(media, user)
+            if is_first_interaction do
+              subscribe_user(media, user)
             end
 
             res
@@ -1416,18 +1460,20 @@ defmodule Platform.Material do
     end
   end
 
-  def get_subscribers(%Media{} = media) do
+  @doc """
+  Gets the IDs of the users who are subscribed to the media, and are members of its project.
+  """
+  def get_subscriber_ids(media_id) do
     Repo.all(
       from(w in MediaSubscription,
-        where: w.media_id == ^media.id,
-        inner_join: u in assoc(w, :user),
-        inner_join: membership in assoc(u, :memberships),
-        on: membership.project_id == ^media.project_id,
-        preload: :user
+        where: w.media_id == ^media_id,
+        inner_join: m in assoc(w, :media),
+        inner_join: membership in Platform.Projects.ProjectMembership,
+        on: membership.project_id == m.project_id and membership.user_id == w.user_id,
+        distinct: true,
+        select: w.user_id
       )
     )
-    |> Enum.map(& &1.user)
-    |> Enum.uniq_by(& &1.id)
   end
 
   def total_subscribed!(%Media{} = media) do
