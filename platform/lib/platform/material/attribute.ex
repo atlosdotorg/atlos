@@ -85,7 +85,7 @@ defmodule Platform.Material.Attribute do
 
   @doc "Forgets the attributes cached in the current process."
   def clear_process_cache() do
-    for {key = {__MODULE__, :index, _, _}, _value} <- Process.get(), do: Process.delete(key)
+    for {key = {__MODULE__, :index, _}, _value} <- Process.get(), do: Process.delete(key)
     :ok
   end
 

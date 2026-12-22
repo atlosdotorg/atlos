@@ -134,7 +134,7 @@ defmodule PlatformWeb.HomeLiveTest do
     {:dictionary, dictionary} = Process.info(view.pid, :dictionary)
 
     refute Enum.any?(dictionary, fn {key, _} ->
-             match?({Projects, _, _, _}, key) or match?({Material.Attribute, _, _, _}, key)
+             is_tuple(key) and elem(key, 0) in [Projects, Material.Attribute]
            end)
 
     # The page remains intact and usable
