@@ -17,6 +17,7 @@ defmodule PlatformWeb.UpdatesLive.UpdateFeed do
 
   defp can_combine(old_update, new_update) do
     old_update.user == new_update.user and
+      old_update.oauth_client_id == new_update.oauth_client_id and
       old_update.media_id == new_update.media_id and
       NaiveDateTime.diff(new_update.inserted_at, old_update.inserted_at) < 15 * 60 and
       is_nil(old_update.explanation) and is_nil(new_update.explanation) and
@@ -39,7 +40,7 @@ defmodule PlatformWeb.UpdatesLive.UpdateFeed do
               other -> other
             end
 
-          # Items are combinable if they were done by the same user, neither have an explanation, and are less than fifteen minutes apart. Updates intended to be hidden should have already been filtered out before calling this function. We currently only collapse media uploads and attribute updates.
+          # Items are combinable if they were done by the same user (and through the same agent, if any), neither have an explanation, and are less than fifteen minutes apart. Updates intended to be hidden should have already been filtered out before calling this function. We currently only collapse media uploads and attribute updates.
           if should_combine and can_combine(last_update, elem) do
             combine_with = if is_list(head), do: head, else: [head]
             [[elem] ++ combine_with] ++ tail

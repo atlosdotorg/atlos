@@ -10,6 +10,7 @@ defmodule PlatformWeb.OAuthTest do
   alias Platform.OAuth
   alias Platform.Projects
   alias Platform.Repo
+  alias Platform.Updates
 
   @redirect_uri "https://client.example.com/callback"
   @verifier String.duplicate("v", 50)
@@ -124,6 +125,12 @@ defmodule PlatformWeb.OAuthTest do
     json_response(rpc(access_token, "tools/call", %{name: name, arguments: arguments}), 200)[
       "result"
     ]
+  end
+
+  defp call_tool!(access_token, name, arguments) do
+    result = call_tool(access_token, name, arguments)
+    assert result["isError"] == false, inspect(result)
+    result["structuredContent"]
   end
 
   describe "discovery" do
@@ -615,6 +622,104 @@ defmodule PlatformWeb.OAuthTest do
                call_tool(token, "get_incident", %{slug: media.slug})["structuredContent"],
                "assignees"
              )
+    end
+
+    test "activity is attributed to both the user and the agent" do
+      owner = user_fixture()
+      project = project_fixture(%{}, owner: owner)
+      media = media_fixture(%{project_id: project.id})
+
+      # Something the user does themselves
+      {:ok, own} =
+        Updates.change_from_comment(media, owner, %{
+          "explanation" => "By hand",
+          "oauth_client_id" => Ecto.UUID.generate()
+        })
+        |> Updates.create_update_from_changeset()
+
+      assert own.oauth_client_id == nil
+
+      {client_id, tokens} = connect_client(owner)
+      token = tokens["access_token"]
+      client = OAuth.get_client_by_client_id(client_id)
+
+      call_tool!(token, "add_comment", %{slug: media.slug, message: "By agent"})
+
+      call_tool!(token, "update_incident_attribute", %{
+        slug: media.slug,
+        attribute: "status",
+        value: "In Progress",
+        message: "Starting"
+      })
+
+      call_tool!(token, "add_source_material", %{slug: media.slug, url: "https://example.com"})
+
+      created =
+        call_tool!(token, "create_incident", %{
+          description: "An incident created by an agent",
+          sensitive: ["Not Sensitive"],
+          urls: ["https://example.com/2"]
+        })["incident"]
+
+      updates =
+        call_tool!(token, "get_incident_updates", %{slug: media.slug})["results"]
+        |> Enum.reject(&(&1["id"] == own.id))
+
+      assert Enum.sort(Enum.map(updates, & &1["type"])) ==
+               ["comment", "update_attribute", "upload_version"]
+
+      created_updates =
+        call_tool!(token, "get_incident_updates", %{slug: created["slug"]})["results"]
+
+      assert Enum.sort(Enum.map(created_updates, & &1["type"])) == ["create", "upload_version"]
+
+      for update <- updates ++ created_updates do
+        assert update["user"]["username"] == owner.username
+        assert update["oauth_client_id"] == client.id
+        assert update["oauth_client_name"] == "Test Client"
+      end
+
+      # The activity feed marks the agent's updates, and only those
+      {:ok, view, _} = build_conn() |> log_in_user(owner) |> live("/incidents/#{media.slug}")
+
+      assert view |> element("#update-#{own.id}") |> render() =~ "By hand"
+      refute view |> element("#update-#{own.id}") |> render() =~ "via an agent"
+
+      for update <- updates do
+        html = view |> element("#update-#{update["id"]}") |> render()
+        assert html =~ owner.username
+        assert html =~ "via an agent, using Test Client"
+      end
+
+      # A client that registered without a name
+      client
+      |> Ecto.Changeset.change(client_name: OAuth.Client.unnamed())
+      |> Repo.update!()
+
+      {:ok, view, _} = build_conn() |> log_in_user(owner) |> live("/incidents/#{media.slug}")
+
+      html = view |> element("#update-#{hd(updates)["id"]}") |> render()
+      assert html =~ "via an agent"
+      refute html =~ "using"
+    end
+
+    test "copying an incident's history keeps the agent" do
+      owner = user_fixture()
+      project = project_fixture(%{}, owner: owner)
+      other_project = project_fixture(%{code: "OTHER"}, owner: owner)
+      media = media_fixture(%{project_id: project.id})
+
+      {client_id, tokens} = connect_client(owner)
+      call_tool!(tokens["access_token"], "add_comment", %{slug: media.slug, message: "Hi"})
+
+      {:ok, copy} =
+        Platform.Material.clone_media(
+          Platform.Material.get_full_media_by_slug(media.slug),
+          other_project
+        )
+
+      [comment] = Updates.get_updates_for_media(copy) |> Enum.filter(&(&1.type == :comment))
+      assert comment.oauth_client.client_id == client_id
     end
 
     test "data-only viewers can read incidents but not the activity feed" do

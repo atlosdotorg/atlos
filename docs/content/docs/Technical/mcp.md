@@ -35,7 +35,7 @@ claude mcp add --transport http atlos https://platform.atlos.org/mcp
 
 Then run `/mcp` inside Claude Code and choose Atlos to sign in.
 
-When you connect this way, the assistant acts as you. Its comments and edits appear under your name in the incident's activity feed, and it can never do more than you can: it sees the same incidents you see, and in each project it's limited by your role there. If your role changes, the assistant's access changes with it. Here's the most it can do in a project, depending on your role:
+When you connect this way, the assistant acts as you. Its comments and edits appear under your name in the incident's activity feed, marked "via an agent, using" and the app's name (such as Claude), so your team can tell them apart from what you did yourself. It can never do more than you can: it sees the same incidents you see, and in each project it's limited by your role there. If your role changes, the assistant's access changes with it. Here's the most it can do in a project, depending on your role:
 
 | Your role | What an assistant can do |
 |---|---|
@@ -77,7 +77,7 @@ Which tools an assistant sees depends on the access you gave it (or the API toke
 | `create_incident` | Editor | Create an incident, including custom attribute values. |
 | `update_incident_attribute` | Editor | Set one attribute value, with a required explanation. This includes assigning people to an incident by username. |
 
-Every write appears in the incident's activity feed, attributed to you (if you signed in) or to the API token. Attribute updates made over MCP always require an explanation message, so an assistant's actions are auditable. Restricted attributes (like an incident's restrictions) can only be changed by project owners and managers who signed in with their Atlos account, not with an API token. Nothing can be deleted over MCP.
+Every write appears in the incident's activity feed, attributed to you and the agent you connected (if you signed in) or to the API token. Attribute updates made over MCP always require an explanation message, so an assistant's actions are auditable. Restricted attributes (like an incident's restrictions) can only be changed by project owners and managers who signed in with their Atlos account, not with an API token. Nothing can be deleted over MCP.
 
 ## Safety notes
 

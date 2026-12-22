@@ -62,6 +62,7 @@ defmodule Platform.Notifications do
             :user,
             :media_version,
             :api_token,
+            :oauth_client,
             media: [project: [memberships: [:user]]]
           ]
         ]

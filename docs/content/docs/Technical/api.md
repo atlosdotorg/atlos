@@ -155,6 +155,7 @@ requests.post(
 ### Get updates and comments
 `GET /api/v2/updates` returns all updates (including comments) in a project. 
 - **Sort—** Most recent updates are listed first. 
+- **Agents—** If a user made an update through a connected agent (see [MCP]({{< relref "mcp.md" >}})), `oauth_client_id` is set, and `oauth_client_name` is the agent's name if it gave one. The update's `user` is still the person it acted for.
 - **Filter—** To see updates for a specific incident, append the `slug` query parameter to the endpoint (e.g., `/api/v2/updates?slug=incident-slug`). The slug is the last part of the URL for the incident, and is also available in the ‘slug’ field of the incident object returned by other endpoints.
 
 ```python

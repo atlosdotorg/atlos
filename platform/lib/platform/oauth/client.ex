@@ -4,6 +4,8 @@ defmodule Platform.OAuth.Client do
 
   @browser_handled_schemes ~w(javascript data file vbscript about blob filesystem ftp ws wss mailto tel sms)
 
+  @unnamed "Unnamed MCP client"
+
   @primary_key {:id, :binary_id, autogenerate: true}
   @foreign_key_type :binary_id
   schema "oauth_clients" do
@@ -56,6 +58,18 @@ defmodule Platform.OAuth.Client do
   end
 
   def valid_redirect_uri?(_), do: false
+
+  @doc """
+  The name given to clients that register without one.
+  """
+  def unnamed, do: @unnamed
+
+  @doc """
+  The client's name, or `nil` if it registered without one. Names are chosen by
+  the client and aren't verified.
+  """
+  def display_name(%__MODULE__{client_name: @unnamed}), do: nil
+  def display_name(%__MODULE__{client_name: name}), do: name
 
   def loopback_host?(host), do: host in ["localhost", "127.0.0.1", "[::1]", "::1"]
 

@@ -44,7 +44,7 @@ defmodule PlatformWeb.OAuthController do
     # authentication method it asked for (RFC 7591 section 3.2.1 lets the
     # server replace requested metadata).
     attrs = %{
-      "client_name" => Map.get(params, "client_name") || "Unnamed MCP client",
+      "client_name" => Map.get(params, "client_name") || OAuth.Client.unnamed(),
       "redirect_uris" => Map.get(params, "redirect_uris")
     }
 

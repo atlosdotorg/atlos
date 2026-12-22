@@ -14,6 +14,7 @@ defmodule PlatformWeb.Components do
   alias Platform.Uploads
   alias PlatformWeb.Router.Helpers, as: Routes
   alias Platform.Permissions
+  alias Platform.OAuth.Client, as: OAuthClient
 
   def navlink(%{request_path: path} = assigns) do
     assigns =
@@ -718,6 +719,26 @@ defmodule PlatformWeb.Components do
     """
   end
 
+  # Notes that an update was made by an agent acting for the user, e.g.
+  # "via an agent, using Claude". Renders nothing for the user's own updates.
+  defp update_agent_text(%{update: %{oauth_client_id: nil}} = assigns), do: ~H""
+
+  defp update_agent_text(assigns) do
+    name =
+      case assigns.update.oauth_client do
+        %OAuthClient{} = client -> OAuthClient.display_name(client)
+        _ -> nil
+      end
+
+    assigns = assign(assigns, :text, "via an agent" <> if(name, do: ", using #{name}", else: ""))
+
+    ~H"""
+    <span data-tooltip="An application connected to this person's account took this action.">
+      <%= @text %>
+    </span>
+    """
+  end
+
   def update_entry(assigns) do
     profile_ring_classes =
       if Map.get(assigns, :profile_ring, true) do
@@ -819,6 +840,7 @@ defmodule PlatformWeb.Components do
                         <%= length(@update) %> pieces of media
                       </span>
                   <% end %>
+                  <.update_agent_text update={@head} />
                   <.rel_time time={@head.inserted_at} />
                 </div>
                 <button
@@ -957,6 +979,7 @@ defmodule PlatformWeb.Components do
                     <% _ -> %>
                       performed an unknown action
                   <% end %>
+                  <.update_agent_text update={@update} />
                   <.rel_time time={@update.inserted_at} />
                   <%= if @update.hidden do %>
                     <span class="badge ~neutral">

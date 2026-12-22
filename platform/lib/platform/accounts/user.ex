@@ -42,6 +42,10 @@ defmodule Platform.Accounts.User do
     field(:hashed_password, :string, redact: true)
     field(:confirmed_at, :naive_datetime)
 
+    # Set when the user is acting through an OAuth client (e.g. an AI agent
+    # connected over MCP), so that the updates they make are attributed to both
+    field(:acting_via_oauth_client_id, :binary_id, virtual: true)
+
     # Billing
     field(:billing_customer_id, :string)
     # Customer object from Stripe

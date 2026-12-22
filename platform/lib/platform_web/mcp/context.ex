@@ -41,7 +41,7 @@ defmodule PlatformWeb.MCP.Context do
 
   def from_oauth_grant(%Grant{} = grant, scopes) do
     %__MODULE__{
-      actor: grant.user,
+      actor: %{grant.user | acting_via_oauth_client_id: grant.client_id},
       permissions: to_atoms(scopes),
       # Cursors are signed with the endpoint's secret; the salt only ties them
       # to this grant, so it need not be secret.
