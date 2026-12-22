@@ -47,7 +47,7 @@ defmodule PlatformWeb.HomeLiveTest do
 
     {:ok, view, _} = live(conn, "/home")
     feed = view |> element("#feed-load-more") |> has_element?()
-    html = render(view)
+    html = view |> render() |> without_search()
 
     assert feed
     refute html =~ "comment number 2"
@@ -85,7 +85,9 @@ defmodule PlatformWeb.HomeLiveTest do
     assert explanations.() == []
   end
 
-  test "updates can be restricted to a user's own, however many newer ones there are", %{user: user} do
+  test "updates can be restricted to a user's own, however many newer ones there are", %{
+    user: user
+  } do
     media = media_fixture(%{}, for_user: user)
     author = Platform.AccountsFixtures.user_fixture()
     for i <- 1..2, do: comment(media, author, "theirs #{i}")
@@ -148,10 +150,18 @@ defmodule PlatformWeb.HomeLiveTest do
 
     {:ok, view, html} = live(conn, "/home")
     slugs = Enum.map(media, & &1.slug)
-    shown = fn html -> Regex.scan(~r/comment on (\w+)/, html) |> Enum.map(&List.last/1) end
+
+    shown = fn html ->
+      Regex.scan(~r/comment on (\w+)/, without_search(html)) |> Enum.map(&List.last/1)
+    end
 
     assert shown.(html) == Enum.take(slugs, 50)
     assert view |> element("#feed-load-more") |> render_click() |> shown.() == slugs
+  end
+
+  # The search palette is on every page, and also lists recent updates
+  defp without_search(html) do
+    html |> Floki.parse_document!() |> Floki.filter_out("#globalsearch") |> Floki.raw_html()
   end
 
   defp set_role(media, user, role) do
