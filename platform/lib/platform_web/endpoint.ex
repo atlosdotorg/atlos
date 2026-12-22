@@ -13,6 +13,8 @@ defmodule PlatformWeb.Endpoint do
 
   socket("/live", Phoenix.LiveView.Socket,
     websocket: [
+      # Live updates can be megabytes of highly repetitive HTML (e.g., on the map or table)
+      compress: true,
       connect_info: [:x_headers, :peer_data, session: @session_options],
       timeout: :infinity
     ]
@@ -20,12 +22,12 @@ defmodule PlatformWeb.Endpoint do
 
   # Serve at "/" the static files from "priv/static" directory.
   #
-  # You should set gzip to true if you are running phx.digest
-  # when deploying your static files in production.
+  # `phx.digest` generates gzipped versions of our assets when deploying. In development, those files
+  # might be left over from an earlier build, so we don't serve them.
   plug(Plug.Static,
     at: "/",
     from: :platform,
-    gzip: false,
+    gzip: not code_reloading?,
     only: ~w(assets ugc fonts images favicon.ico robots.txt)
   )
 
