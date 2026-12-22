@@ -14,17 +14,17 @@
     <.live_title suffix="| Atlos">
       <%= assigns[:title] || "Collaborative OSINT" %>
     </.live_title>
+    <%!-- Used by practically all text, so load them alongside (rather than after) the stylesheets --%>
+    <link
+      :for={file <- ["inter-regular-latin.woff2", "inter-medium-latin.woff2"]}
+      rel="preload"
+      as="font"
+      type="font/woff2"
+      crossorigin
+      href={Routes.static_path(@conn, "/fonts/#{file}")}
+    />
     <link phx-track-static rel="stylesheet" href={Routes.static_path(@conn, "/assets/app.css")} />
-    <link
-      phx-track-static
-      rel="stylesheet"
-      href={Routes.static_path(@conn, "/fonts/iosevka/iosevka.css")}
-    />
-    <link
-      phx-track-static
-      rel="stylesheet"
-      href={Routes.static_path(@conn, "/fonts/inter/inter.css")}
-    />
+    <link phx-track-static rel="stylesheet" href={Routes.static_path(@conn, "/fonts/fonts.css")} />
     <script
       defer
       phx-track-static
@@ -36,7 +36,13 @@
       name="active_project_id"
       content={if assigns[:active_project], do: assigns[:active_project].id, else: nil}
     />
-    <link href="https://unpkg.com/maplibre-gl@3.6.2/dist/maplibre-gl.css" rel="stylesheet" />
+    <%!-- These are only loaded on pages that need them; see `load_bundle.js` --%>
+    <link
+      :for={{name, file} <- [{"map", "map.js"}, {"map", "map.css"}, {"charts", "charts.js"}]}
+      data-bundle={name}
+      data-url={Routes.static_path(@conn, "/assets/#{file}")}
+      data-latest={"/assets/#{file}"}
+    />
     <%= if assigns[:iframe_mode] do %>
       <base target="_parent" />
     <% end %>

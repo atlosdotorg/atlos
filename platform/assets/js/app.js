@@ -18,9 +18,6 @@
 // Include phoenix_html to handle method=PUT/DELETE in forms and buttons.
 import "phoenix_html"
 import Sortable from 'sortablejs';
-import * as vega from "vega";
-import "vega-lite"
-import vegaEmbed from "vega-embed"
 import TomSelect from "../node_modules/tom-select/dist/js/tom-select.complete"
 // Establish Phoenix Socket and LiveView configuration.
 import { Socket } from "phoenix"
@@ -29,7 +26,7 @@ import topbar from "../vendor/topbar"
 import Alpine from 'alpinejs'
 import tippy from 'tippy.js';
 import Mark from 'mark.js';
-import { initializeMaps } from "./map";
+import { loadBundle } from "./load_bundle";
 import { InfiniteScroll } from "./infinite_scroll";
 import { setupTextboxInteractivity } from "./textbox_interactivity";
 import { initialize as initializeKeyboardFormSubmits } from "./keyboard_form_submit";
@@ -328,8 +325,18 @@ function applyVegaCharts() {
             return; // Already showing this chart
         }
         elem._vegaSpec = spec;
-        vegaEmbed(elem, JSON.parse(spec), { actions: false });
+        loadBundle("charts").then(({ vegaEmbed }) => {
+            if (elem.isConnected && elem._vegaSpec === spec) {
+                vegaEmbed(elem, JSON.parse(spec), { actions: false });
+            }
+        });
     })
+}
+
+function initializeMaps() {
+    if (document.querySelector("map-pin, map-events") !== null) {
+        loadBundle("map").then(({ initializeMaps }) => initializeMaps());
+    }
 }
 
 function debounce(func, timeout = 25) {
