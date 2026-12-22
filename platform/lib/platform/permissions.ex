@@ -409,9 +409,15 @@ defmodule Platform.Permissions do
     not Enum.member?(user.restrictions || [], :muted)
   end
 
-  # Prefer the media already preloaded on the update/version; only fall back to a (lightweight,
-  # project-only) lookup when it isn't loaded. Permission checks never need versions/updates.
-  defp _get_media_for(%{media: %Media{} = media}), do: media
+  # Prefer the media already preloaded on the update/version, but only if it's the right one and its
+  # (current) project is loaded too, since the permission checks depend on both. Otherwise, fall back
+  # to a (lightweight, project-only) lookup. Permission checks never need versions/updates.
+  defp _get_media_for(%{
+         media_id: id,
+         media: %Media{id: id, project_id: project_id, project: %Project{id: project_id}} = media
+       }),
+       do: media
+
   defp _get_media_for(%{media_id: media_id}), do: _get_media_from_id(media_id)
 
   defmemo _get_media_from_id(media_id), expires_in: 1000 do

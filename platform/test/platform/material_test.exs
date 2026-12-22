@@ -417,6 +417,18 @@ defmodule Platform.MaterialTest do
       assert search_ids("hospitals") == []
     end
 
+    test "text search matches text that spans fields" do
+      media =
+        media_fixture(%{
+          attr_description: "Footage of the hospital",
+          attr_more_info: "Seen twice"
+        })
+
+      assert search_ids("#{media.slug} foota") == [media.id]
+      assert search_ids("ospital seen tw") == [media.id]
+      assert search_ids("ospital ") == [media.id]
+    end
+
     test "text search treats wildcards literally" do
       media = media_fixture(%{attr_description: "about 50% damaged"})
       media_fixture(%{attr_description: "about 500 damaged"})
@@ -449,6 +461,43 @@ defmodule Platform.MaterialTest do
       {:ok, _} = Material.update_media(media, %{attr_description: "following the change"})
       assert search_ids("before the edit") == []
       assert search_ids("following the ch") == [media.id]
+    end
+
+    test "search documents stay consistent with incidents, whatever their contents" do
+      media = media_fixture()
+
+      stale_documents = fn ->
+        Platform.Repo.query!("""
+        SELECT m.id FROM media m
+        FULL JOIN media_search_documents d ON d.media_id = m.id
+        WHERE d.body IS DISTINCT FROM media_search_body(m)
+          OR d.searchable IS DISTINCT FROM media_search_vector(m)
+        """).num_rows
+      end
+
+      for project_attributes <- [
+            nil,
+            [],
+            [%{value: nil}],
+            [%{value: []}, %{value: 5.5}, %{value: true}],
+            [%{value: ["ÉCOLE", "b"]}, %{value: %{nested: [%{deep: "ΟΔΟΣ"}, 3]}}]
+          ],
+          description <- [nil, "", "50% \\ \"quoted\"\nСтрока"] do
+        Platform.Repo.query!(
+          "UPDATE media SET project_attributes = $1, attr_description = $2, attr_status = NULL, attr_sensitive = '{}'",
+          [project_attributes, description]
+        )
+
+        assert stale_documents.() == 0
+      end
+
+      assert search_ids("école") == [media.id]
+      assert search_ids("οδο") == [media.id]
+      assert search_ids("5.5") == []
+
+      Platform.Repo.delete_all(Platform.Material.MediaSubscription)
+      Platform.Repo.query!("DELETE FROM media WHERE id = $1", [Ecto.UUID.dump!(media.id)])
+      assert stale_documents.() == 0
     end
 
     test "queries return each incident once, however many notifications and updates it has" do

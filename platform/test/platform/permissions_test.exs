@@ -101,5 +101,69 @@ defmodule Platform.PermissionsTest do
     test "can_create_media?/1", context do
       assert Permissions.can_create_media?(context.editor)
     end
+
+    test "media version checks don't depend on how the media was preloaded", context do
+      {:ok, version} =
+        Platform.Material.create_media_version(context.media, %{
+          upload_type: :direct,
+          status: :error,
+          source_url: "https://example.com"
+        })
+
+      media_without_project = Platform.Repo.get!(Platform.Material.Media, context.media.id)
+
+      # The media moved to this project, but its preloaded project is still the old one.
+      stale_media = %{
+        context.media
+        | project: ProjectsFixtures.project_fixture(%{}, owner: context.user)
+      }
+
+      for media <- [
+            context.media,
+            media_without_project,
+            stale_media,
+            MaterialFixtures.media_fixture(%{}, for_user: context.user),
+            version.media
+          ] do
+        version = %{version | media: media}
+
+        assert Permissions.can_change_media_version_visibility?(context.owner, version)
+        assert Permissions.can_change_media_version_visibility?(context.manager, version)
+        refute Permissions.can_change_media_version_visibility?(context.editor, version)
+        refute Permissions.can_change_media_version_visibility?(context.user, version)
+
+        assert Permissions.can_rearchive_media_version?(context.owner, version)
+        assert Permissions.can_rearchive_media_version?(context.editor, version)
+        refute Permissions.can_rearchive_media_version?(context.user, version)
+
+        assert Permissions.can_view_media_version?(context.editor, version)
+        refute Permissions.can_view_media_version?(context.user, version)
+
+        removed = %{version | visibility: :removed}
+        assert Permissions.can_view_media_version?(context.owner, removed)
+        refute Permissions.can_view_media_version?(context.editor, removed)
+      end
+    end
+
+    test "update checks don't depend on how the media was preloaded", context do
+      {:ok, update} =
+        Platform.Updates.change_from_comment(context.media, context.editor, %{
+          "explanation" => "This is my comment."
+        })
+        |> Platform.Updates.create_update_from_changeset()
+
+      for media <- [
+            context.media,
+            Platform.Repo.get!(Platform.Material.Media, context.media.id),
+            update.media
+          ] do
+        update = %{update | media: media}
+
+        assert Permissions.can_view_update?(context.editor, update)
+        refute Permissions.can_view_update?(context.user, update)
+        assert Permissions.can_user_change_update_visibility?(context.owner, update)
+        refute Permissions.can_user_change_update_visibility?(context.editor, update)
+      end
+    end
   end
 end
