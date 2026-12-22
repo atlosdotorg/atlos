@@ -40,7 +40,7 @@ defmodule Platform.Repo.Migrations.CreateMediaSearchDocuments do
     execute("""
     CREATE OR REPLACE FUNCTION media_search_body(m media) RETURNS text
     LANGUAGE sql STABLE PARALLEL SAFE AS $$
-      SELECT lower(concat_ws(E'\\n',
+      SELECT lower(concat_ws(' ',
         m.slug,
         m.attr_description,
         m.attr_more_info,
