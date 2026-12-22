@@ -159,7 +159,14 @@ defmodule Platform.Material do
     |> prepend_order_by([m, latest: l], desc: l.last_update_time, desc: m.id)
     |> limit(^Keyword.get(opts, :limit, 25))
     |> Repo.all()
+    |> restrict_updates_to_user(user)
     |> link_updates_to_media()
+  end
+
+  defp restrict_updates_to_user(media, nil), do: media
+
+  defp restrict_updates_to_user(media, %User{id: user_id}) do
+    Enum.map(media, fn m -> %{m | updates: Enum.filter(m.updates, &(&1.user_id == user_id))} end)
   end
 
   @doc """
