@@ -504,13 +504,21 @@ defmodule Platform.OAuth do
   Revoke all of the user's grants, along with any authorization codes that
   haven't been exchanged yet.
   """
-  def revoke_all(%User{} = user) do
-    from(c in AuthorizationCode, where: c.user_id == ^user.id and is_nil(c.used_at))
-    |> Repo.update_all(set: [used_at: now()])
+  def revoke_all(%User{id: user_id}) do
+    revoke_all_matching(
+      from(c in AuthorizationCode, where: c.user_id == ^user_id),
+      from(g in Grant, where: g.user_id == ^user_id)
+    )
+  end
 
-    from(g in Grant, where: g.user_id == ^user.id and is_nil(g.revoked_at))
-    |> Repo.update_all(set: [revoked_at: now()])
+  @doc """
+  Like `revoke_all/1`, but for every user.
+  """
+  def revoke_all(), do: revoke_all_matching(AuthorizationCode, Grant)
 
+  defp revoke_all_matching(codes, grants) do
+    from(c in codes, where: is_nil(c.used_at)) |> Repo.update_all(set: [used_at: now()])
+    from(g in grants, where: is_nil(g.revoked_at)) |> Repo.update_all(set: [revoked_at: now()])
     :ok
   end
 end

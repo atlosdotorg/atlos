@@ -955,6 +955,27 @@ defmodule PlatformWeb.OAuthTest do
       end
     end
 
+    test "an admin resetting all sessions ends everyone's access" do
+      admin = admin_user_fixture()
+      user = user_fixture()
+      project_fixture(%{}, owner: user)
+      {client_id, tokens} = connect_client(user)
+      pending_code = approve(user, client_id)
+
+      user_conn = build_conn() |> log_in_user(user)
+      socket_id = Platform.Accounts.live_socket_id(get_session(user_conn, :user_token))
+      PlatformWeb.Endpoint.subscribe(socket_id)
+
+      {:ok, view, _} = build_conn() |> log_in_user(admin) |> live("/adminland/security")
+      view |> element("button", "Reset All Sessions") |> render_click()
+
+      assert_receive %Phoenix.Socket.Broadcast{event: "disconnect", topic: ^socket_id}
+      assert {:error, {:redirect, %{to: "/users/log_in"}}} = live(user_conn, "/settings")
+      assert json_response(rpc(tokens["access_token"], "ping", %{}), 401)
+      assert {:error, "invalid_grant", _} = OAuth.refresh(client_id, tokens["refresh_token"])
+      assert json_response(exchange(client_id, pending_code), 400)
+    end
+
     test "users can list and revoke their grants" do
       user = user_fixture()
       project_fixture(%{}, owner: user)

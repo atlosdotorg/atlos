@@ -443,10 +443,30 @@ defmodule Platform.Accounts do
   end
 
   @doc """
-  Deletes all session tokens.
+  Logs everyone out: ends every session (including pages that are already
+  open) and disconnects every connected application. Project API tokens keep
+  working.
   """
-  def delete_all_session_tokens() do
-    Repo.delete_all(from(Platform.Accounts.UserToken, where: [context: "session"]))
+  def end_all_access() do
+    {:ok, tokens} =
+      Repo.transaction(fn ->
+        :ok = Platform.OAuth.revoke_all()
+
+        {_, tokens} =
+          from(t in UserToken, where: t.context == "session", select: t) |> Repo.delete_all()
+
+        tokens
+      end)
+
+    disconnect_sessions(tokens)
+  end
+
+  defp disconnect_sessions(tokens) do
+    for %UserToken{context: "session", token: token} <- tokens do
+      PlatformWeb.Endpoint.broadcast(live_socket_id(token), "disconnect", %{})
+    end
+
+    :ok
   end
 
   ## Confirmation
@@ -565,10 +585,7 @@ defmodule Platform.Accounts do
     |> Repo.transaction()
     |> case do
       {:ok, %{user: user, tokens: {_, tokens}}} ->
-        for %{context: "session", token: token} <- tokens do
-          PlatformWeb.Endpoint.broadcast(live_socket_id(token), "disconnect", %{})
-        end
-
+        disconnect_sessions(tokens)
         {:ok, user}
 
       {:error, :user, changeset, _} ->
