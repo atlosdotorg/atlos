@@ -3,6 +3,9 @@ defmodule PlatformWeb.UpdatesLive.PaginatedMediaUpdateFeed do
   alias Platform.Material
   alias Platform.Permissions
 
+  @initial_page_size 50
+  @page_size 10
+
   def update(assigns, socket) do
     socket =
       socket
@@ -14,35 +17,31 @@ defmodule PlatformWeb.UpdatesLive.PaginatedMediaUpdateFeed do
     {:ok,
      socket
      |> assign(:pagination_index, 0)
-     |> assign(:media, get_feed_media(socket, limit: 50))}
+     |> assign(:media, get_feed_media(socket, limit: @initial_page_size))}
   end
 
   defp get_feed_media(socket, opts) do
-    Material.get_recently_updated_media_paginated(
-      Keyword.merge(opts,
-        for_user: socket.assigns.current_user,
-        restrict_to_user: socket.assigns.restrict_to_user,
-        restrict_to_project_id: socket.assigns.restrict_to_project_id
+    user = socket.assigns.current_user
+
+    media =
+      Material.get_recently_updated_media_paginated(
+        Keyword.merge(opts,
+          for_user: user,
+          restrict_to_user: socket.assigns.restrict_to_user,
+          restrict_to_project_id: socket.assigns.restrict_to_project_id,
+          preload_updates: false
+        )
       )
-    )
-    |> Permissions.filter_to_viewable_media(socket.assigns.current_user)
-    |> Enum.sort_by(& &1.last_update_time, {:desc, NaiveDateTime})
-    |> Enum.map(fn m ->
-      m
-      |> Map.put(
-        :updates,
-        m.updates
-        |> Permissions.filter_to_viewable_updates(socket.assigns.current_user)
-        |> Enum.sort_by(& &1.inserted_at, {:desc, NaiveDateTime})
-        |> Enum.take(3)
-        |> Enum.reverse()
-      )
-    end)
+      |> Permissions.filter_to_viewable_media(user)
+
+    updates = Platform.Updates.get_latest_viewable_updates(media, user, 3)
+
+    Enum.map(media, fn m -> %{m | updates: updates |> Map.get(m.id, []) |> Enum.reverse()} end)
   end
 
   def handle_event("load_more", _params, socket, depth \\ 10) do
-    results =
-      get_feed_media(socket, offset: 10 * (socket.assigns.pagination_index + 1), limit: 50)
+    offset = @initial_page_size + @page_size * socket.assigns.pagination_index
+    results = get_feed_media(socket, offset: offset, limit: @page_size)
 
     old_media = socket.assigns.media
 

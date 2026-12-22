@@ -12,10 +12,7 @@ defmodule PlatformWeb.HomeLive.Index do
   def handle_params(_params, _uri, socket) do
     {:noreply,
      socket
-     |> assign(:root_pid, self())
-     |> assign(:pagination_index, 0)
      |> assign(:projects, Platform.Projects.list_projects_for_user(socket.assigns.current_user))
-     |> assign(:media, get_feed_media(socket, limit: 50))
      |> assign(
        :status_statistics,
        Material.status_overview_statistics(
@@ -23,7 +20,6 @@ defmodule PlatformWeb.HomeLive.Index do
          exclude_archived_projects: true
        )
      )
-     |> assign(:additional_results_available, true)
      |> assign(
        :user_updates_last_30d,
        Platform.Updates.get_total_updates_by_user_over_30d(socket.assigns.current_user)
@@ -33,70 +29,46 @@ defmodule PlatformWeb.HomeLive.Index do
      |> assign(:search_changeset, Material.MediaSearch.changeset())}
   end
 
-  defp get_feed_media(socket, opts) do
-    Material.get_recently_updated_media_paginated(
-      Keyword.merge(opts,
-        for_user: socket.assigns.current_user
+  # The number of incidents in the "Quick Access" section
+  @overview_size 4
+
+  defp get_overview_media(socket) do
+    user = socket.assigns.current_user
+
+    recent =
+      [
+        # Recently modified by the user
+        [restrict_to_user: user],
+        # Recently modified, with an unread notification
+        [limit_to_unread_notifications: true],
+        # Recently modified by the user, and subscribed to
+        [restrict_to_user: user, limit_to_subscriptions: true],
+        # Recently modified by the user, and assigned to them
+        [restrict_to_user: user, limit_to_assignments: true]
+      ]
+      |> Enum.flat_map(
+        &Material.list_recently_updated_media_ids([for_user: user, limit: @overview_size] ++ &1)
       )
-    )
-    |> Permissions.filter_to_viewable_media(socket.assigns.current_user)
-  end
+      |> Enum.sort_by(fn {_id, last_update_time} -> last_update_time end, {:desc, NaiveDateTime})
+      |> Enum.uniq_by(fn {id, _last_update_time} -> id end)
+      |> Enum.take(@overview_size)
+      |> Material.get_recently_updated_media_by_ids(for_user: user, preload_updates: false)
+      |> Permissions.filter_to_viewable_media(user)
 
-  defp get_overview_media(socket, opts \\ []) do
-    recently_modified_by_user =
-      Material.get_recently_updated_media_paginated(
-        Keyword.merge(opts,
-          limit: 25,
-          restrict_to_user: socket.assigns.current_user,
-          for_user: socket.assigns.current_user
-        )
-      )
+    if length(recent) < @overview_size do
+      # Backfill with the newest incidents
+      newest =
+        Material.query_media_paginated(Material.Media,
+          for_user: user,
+          limit: @overview_size,
+          preload_updates: false
+        ).entries
+        |> Permissions.filter_to_viewable_media(user)
 
-    recently_modified_with_notification =
-      Material.get_recently_updated_media_paginated(
-        Keyword.merge(opts,
-          limit: 25,
-          for_user: socket.assigns.current_user,
-          limit_to_unread_notifications: true
-        )
-      )
-
-    recently_modified_subscriptions =
-      Material.get_recently_updated_media_paginated(
-        Keyword.merge(opts,
-          limit: 25,
-          restrict_to_user: socket.assigns.current_user,
-          for_user: socket.assigns.current_user,
-          limit_to_subscriptions: true
-        )
-      )
-
-    recently_modified_assigned =
-      Material.get_recently_updated_media_paginated(
-        Keyword.merge(opts,
-          limit: 25,
-          restrict_to_user: socket.assigns.current_user,
-          for_user: socket.assigns.current_user,
-          limit_to_assignments: true
-        )
-      )
-
-    {unclaimed_query, unclaimed_query_opts} =
-      Material.MediaSearch.search_query(
-        Material.MediaSearch.changeset(%{"attr_status" => "To Do"})
-      )
-
-    unclaimed_for_backfill =
-      Material.query_media_paginated(unclaimed_query, unclaimed_query_opts).entries
-
-    (recently_modified_by_user ++
-       recently_modified_with_notification ++
-       recently_modified_subscriptions ++ recently_modified_assigned)
-    |> Enum.sort_by(& &1.last_update_time, {:desc, NaiveDateTime})
-    |> Enum.uniq_by(& &1.id)
-    |> Enum.concat(unclaimed_for_backfill)
-    |> Permissions.filter_to_viewable_media(socket.assigns.current_user)
-    |> Enum.take(4)
+      (recent ++ newest) |> Enum.uniq_by(& &1.id) |> Enum.take(@overview_size)
+    else
+      recent
+    end
   end
 
   def handle_event("validate", params, socket) do
@@ -116,40 +88,5 @@ defmodule PlatformWeb.HomeLive.Index do
            params
          )
      )}
-  end
-
-  def handle_event("load_more", _params, socket, depth \\ 10) do
-    results =
-      get_feed_media(socket, offset: 10 * (socket.assigns.pagination_index + 1), limit: 50)
-
-    old_media = socket.assigns.media
-
-    media =
-      (socket.assigns.media ++ results)
-      |> Enum.uniq_by(& &1.id)
-      |> Enum.sort_by(& &1.last_update_time, {:desc, NaiveDateTime})
-
-    new_socket =
-      socket
-      |> assign(:pagination_index, socket.assigns.pagination_index + 1)
-      |> assign(
-        :media,
-        media
-      )
-      |> assign(
-        :additional_results_available,
-        not Enum.empty?(results) or socket.assigns.pagination_index > 10
-      )
-
-    # Automatically recurse up to 10 times to try to get more results
-    if length(old_media) == length(media) do
-      if depth > 0 do
-        handle_event("load_more", %{}, new_socket, depth - 1)
-      else
-        {:noreply, new_socket}
-      end
-    else
-      {:noreply, new_socket}
-    end
   end
 end

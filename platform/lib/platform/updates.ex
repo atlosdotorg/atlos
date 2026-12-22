@@ -510,6 +510,44 @@ defmodule Platform.Updates do
   end
 
   @doc """
+  Loads the given media's most recent updates that are visible to the user, as a map from media ID to
+  a list of updates (newest first).
+  """
+  def get_latest_viewable_updates([], _user, _count), do: %{}
+
+  def get_latest_viewable_updates(media_list, %User{} = user, count) do
+    # Whether hidden updates are visible depends on the user's role in each project. We load enough
+    # hidden and non-hidden updates to cover either case, and leave the decision to `Permissions`.
+    ranked =
+      from(u in Update,
+        where: u.media_id in ^Enum.map(media_list, & &1.id),
+        select: %{
+          id: u.id,
+          rank:
+            over(row_number(),
+              partition_by: [u.media_id, u.hidden],
+              order_by: [desc: u.inserted_at, desc: u.id]
+            )
+        }
+      )
+
+    media_by_id = Map.new(media_list, &{&1.id, &1})
+
+    from(u in Update,
+      join: r in subquery(ranked),
+      on: r.id == u.id,
+      where: r.rank <= ^count,
+      order_by: [desc: u.inserted_at, desc: u.id],
+      preload: [:user, :media_version, :api_token]
+    )
+    |> Repo.all()
+    |> Enum.map(&%{&1 | media: media_by_id[&1.media_id]})
+    |> Platform.Permissions.filter_to_viewable_updates(user)
+    |> Enum.group_by(& &1.media_id)
+    |> Map.new(fn {media_id, updates} -> {media_id, Enum.take(updates, count)} end)
+  end
+
+  @doc """
   Gets the total number of updates by the given user over the past 30 days.
   Returns an integer.
   """

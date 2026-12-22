@@ -29,7 +29,10 @@ defmodule Platform.Material do
   defp hydrate_media_query(query, opts \\ []) do
     query
     |> preload_media_versions()
-    |> preload_media_updates()
+    |> then(fn q ->
+      # Many incidents have dozens of updates, so skip them if they won't be used
+      if Keyword.get(opts, :preload_updates, true), do: preload_media_updates(q), else: q
+    end)
     |> preload_media_project()
     |> preload_media_assignees()
     |> then(fn x ->
@@ -70,6 +73,7 @@ defmodule Platform.Material do
     # - limit_to_unread_notifications -- restrict to incidents with unread notifications
     # - limit_to_subscriptions -- restrict to incidents the user is subscribed to
     # - limit_to_assignments -- restrict to incidents the user is assigned to
+    # - preload_updates -- set to false to not load the incidents' updates
     #
     # Note that these limiting fields will only be applied if :hydrate is not false.
 
@@ -132,6 +136,13 @@ defmodule Platform.Material do
   Get recently updated media, based on the most recent Update (including comments). Supports pagination via the `offset` and `limit` options.
   """
   def get_recently_updated_media_paginated(opts \\ []) do
+    opts |> list_recently_updated_media_ids() |> get_recently_updated_media_by_ids(opts)
+  end
+
+  @doc """
+  Like `get_recently_updated_media_paginated/1`, but only returns a list of `{media_id, last_update_time}`.
+  """
+  def list_recently_updated_media_ids(opts \\ []) do
     user = Keyword.get(opts, :restrict_to_user)
     project_id = Keyword.get(opts, :restrict_to_project_id)
 
@@ -154,12 +165,30 @@ defmodule Platform.Material do
 
     Media
     |> join(:inner, [m], l in subquery(latest_updates), on: l.media_id == m.id, as: :latest)
-    |> select_merge([m, latest: l], %{last_update_time: l.last_update_time})
-    |> _query_media(opts)
-    |> prepend_order_by([m, latest: l], desc: l.last_update_time, desc: m.id)
+    |> apply_user_fields(Keyword.get(opts, :for_user), opts)
+    |> _query_media(Keyword.put(opts, :hydrate, false))
+    |> exclude(:select)
+    |> exclude(:order_by)
+    |> order_by([m, latest: l], desc: l.last_update_time, desc: m.id)
     |> limit(^Keyword.get(opts, :limit, 25))
+    |> select([m, latest: l], {m.id, l.last_update_time})
     |> Repo.all()
-    |> link_updates_to_media()
+  end
+
+  @doc """
+  Loads the media for the result of `list_recently_updated_media_ids/1`, in the same order.
+  """
+  def get_recently_updated_media_by_ids(ids_and_times, opts \\ []) do
+    ids = Enum.map(ids_and_times, &elem(&1, 0))
+
+    media =
+      from(m in Media, where: m.id in ^ids)
+      |> query_media(Keyword.take(opts, [:for_user, :include_deleted, :preload_updates]))
+      |> Map.new(&{&1.id, &1})
+
+    for {id, last_update_time} <- ids_and_times, item = media[id] do
+      link_updates_to_media(%{item | last_update_time: last_update_time})
+    end
   end
 
   @doc """
