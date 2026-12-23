@@ -75,6 +75,27 @@ defmodule Platform.AuditedEditsTest do
     assert old_values == MapSet.new([nil, ["one"]])
   end
 
+  test "adding a tag keeps the tags that others added", %{editor: editor, media: media} do
+    {:ok, _} = edit_tags(media, editor, ["theirs"])
+
+    # `media` still has no tags
+    assert {:ok, updated} = Material.add_tag_audited(media, "ours", editor)
+    assert updated.attr_tags == ["theirs", "ours"]
+
+    # Adding it again doesn't do anything
+    assert {:ok, updated} = Material.add_tag_audited(media, "ours", editor)
+    assert updated.attr_tags == ["theirs", "ours"]
+    assert length(Updates.get_updates_for_media(media)) == 2
+  end
+
+  test "adding a tag requires permission", %{media: media} do
+    viewer = member_fixture(media, :viewer)
+
+    assert {:error, %Ecto.Changeset{}} = Material.add_tag_audited(media, "ours", viewer)
+    assert Updates.get_updates_for_media(media) == []
+    assert Repo.get!(Material.Media, media.id).attr_tags == nil
+  end
+
   test "subscribes the user on their first interaction only", %{editor: editor, media: media} do
     refute Material.get_subscription(media, editor)
 
