@@ -15,6 +15,9 @@ config :platform, Platform.Repo,
   database: "platform_test#{System.get_env("MIX_TEST_PARTITION")}",
   pool: Ecto.Adapters.SQL.Sandbox,
   pool_size: 10,
+  # Each test has one connection, so code that queries in parallel (such as global
+  # search) has to queue for it
+  queue_target: 5000,
   types: Platform.Repo.PostgresTypes
 
 # We don't run a server during test. If one is required,
@@ -41,3 +44,6 @@ System.put_env("BILLING_ENABLED", "false")
 
 # Set the "MIX_ENV" environment variable to "test"
 System.put_env("MIX_ENV", "test")
+
+# Use a tiny window so that tests can cover both sides of it
+config :platform, :global_search_recent_window, 4
