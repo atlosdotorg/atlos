@@ -31,8 +31,12 @@ defmodule Platform.Projects do
     |> preload(memberships: [:user])
   end
 
+  @doc """
+  Returns the projects that the user is a member of, without their attributes: there can be a lot of
+  them, and lists of projects don't need them.
+  """
   def list_projects_for_user(%Accounts.User{} = user) do
-    get_users_project_memberships(user)
+    get_users_project_memberships_without_attributes(user)
     |> Enum.sort_by(
       &if(user.active_project_membership_id == &1.id,
         do: NaiveDateTime.local_now(),
@@ -45,10 +49,10 @@ defmodule Platform.Projects do
 
   @doc """
   Returns active projects where the viewer is both 1) added and 2) is more than
-  a viewer.
+  a viewer. Like `list_projects_for_user/1`, doesn't include their attributes.
   """
   def list_editable_projects_for_user(%Accounts.User{} = user) do
-    get_users_project_memberships(user)
+    get_users_project_memberships_without_attributes(user)
     |> Enum.filter(fn pm -> pm.role != :viewer end)
     |> Enum.sort_by(
       &if(user.active_project_membership_id == &1.id,
@@ -394,6 +398,24 @@ defmodule Platform.Projects do
   end
 
   @doc """
+  Like `get_users_project_memberships/1`, but the projects don't include their attributes.
+  """
+  def get_users_project_memberships_without_attributes(%Accounts.User{} = user),
+    do: _get_users_project_memberships_without_attributes(user.id)
+
+  defmemo _get_users_project_memberships_without_attributes(user_id), expires_in: 1000 do
+    projects =
+      from(p in Project, select: struct(p, ^(Project.__schema__(:query_fields) -- [:attributes])))
+
+    Repo.all(
+      from(pm in ProjectMembership,
+        where: pm.user_id == ^user_id,
+        preload: [:user, project: ^projects]
+      )
+    )
+  end
+
+  @doc """
   Creates a project_membership.
 
   ## Examples
@@ -426,8 +448,9 @@ defmodule Platform.Projects do
     exclude_roles = Keyword.get(opts, :exclude_roles, [])
 
     Repo.all(
-      from(pm in (ProjectMembership |> preload_project_memberships()),
-        where: pm.project_id == ^project.id and pm.role not in ^exclude_roles
+      from(pm in ProjectMembership,
+        where: pm.project_id == ^project.id and pm.role not in ^exclude_roles,
+        preload: :user
       )
     )
     |> Enum.map(fn pm -> pm.user end)

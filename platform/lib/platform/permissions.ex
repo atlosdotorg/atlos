@@ -267,7 +267,7 @@ defmodule Platform.Permissions do
   """
   def filter_to_viewable_media(media_list, %User{} = user) when is_list(media_list) do
     user_memberships =
-      Projects.get_users_project_memberships(user)
+      Projects.get_users_project_memberships_without_attributes(user)
       |> Enum.into(%{}, fn membership -> {membership.project_id, membership} end)
 
     media_list |> Enum.filter(&can_view_media?(user, &1, user_memberships[&1.project_id]))
@@ -453,7 +453,7 @@ defmodule Platform.Permissions do
 
   def filter_to_viewable_updates(update_list, %User{} = user) when is_list(update_list) do
     user_memberships =
-      Projects.get_users_project_memberships(user)
+      Projects.get_users_project_memberships_without_attributes(user)
       |> Enum.into(%{}, fn membership -> {membership.project_id, membership} end)
 
     updates_with_media = Platform.Repo.preload(update_list, :media)
