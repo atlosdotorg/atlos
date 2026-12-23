@@ -333,6 +333,12 @@ defmodule Platform.Projects do
     end
   end
 
+  @doc "Forgets the memberships cached in the current process."
+  def clear_process_cache() do
+    for {key = {__MODULE__, :membership, _, _}, _value} <- Process.get(), do: Process.delete(key)
+    :ok
+  end
+
   defmemo get_project_membership_by_user_id_and_project_id(user_id, project_id), expires_in: 5000 do
     if Accounts.get_auto_account().id == user_id do
       %ProjectMembership{

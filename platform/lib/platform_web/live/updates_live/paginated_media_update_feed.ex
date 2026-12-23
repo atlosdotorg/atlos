@@ -17,7 +17,18 @@ defmodule PlatformWeb.UpdatesLive.PaginatedMediaUpdateFeed do
     {:ok,
      socket
      |> assign(:pagination_index, 0)
-     |> assign(:media, get_feed_media(socket, limit: @initial_page_size))}
+     |> assign(:seen_ids, MapSet.new())
+     |> stream_media(get_feed_media(socket, limit: @initial_page_size), reset: true)}
+  end
+
+  # We don't need the incidents once they've been rendered, so we stream them rather than keep them in
+  # memory for as long as the page is open.
+  defp stream_media(socket, media, opts \\ []) do
+    new = Enum.reject(media, &MapSet.member?(socket.assigns.seen_ids, &1.id))
+
+    socket
+    |> assign(:seen_ids, MapSet.union(socket.assigns.seen_ids, MapSet.new(new, & &1.id)))
+    |> stream(:media, Enum.reject(new, &Enum.empty?(&1.updates)), opts)
   end
 
   defp get_feed_media(socket, opts) do
@@ -46,27 +57,17 @@ defmodule PlatformWeb.UpdatesLive.PaginatedMediaUpdateFeed do
     offset = @initial_page_size + @page_size * socket.assigns.pagination_index
     results = get_feed_media(socket, offset: offset, limit: @page_size)
 
-    old_media = socket.assigns.media
-
-    media =
-      (socket.assigns.media ++ results)
-      |> Enum.uniq_by(& &1.id)
-      |> Enum.sort_by(& &1.last_update_time, {:desc, NaiveDateTime})
-
     new_socket =
       socket
       |> assign(:pagination_index, socket.assigns.pagination_index + 1)
-      |> assign(
-        :media,
-        media
-      )
+      |> stream_media(results)
       |> assign(
         :additional_results_available,
         not Enum.empty?(results) or socket.assigns.pagination_index > 10
       )
 
     # Automatically recurse up to 10 times to try to get more results
-    if length(old_media) == length(media) do
+    if MapSet.size(new_socket.assigns.seen_ids) == MapSet.size(socket.assigns.seen_ids) do
       if depth > 0 do
         handle_event("load_more", %{}, new_socket, depth - 1)
       else
@@ -80,15 +81,24 @@ defmodule PlatformWeb.UpdatesLive.PaginatedMediaUpdateFeed do
   def render(assigns) do
     ~H"""
     <div class="flex flex-col gap-8 max-w-full">
-      <%= if Enum.empty?(@media) do %>
+      <%= if Enum.empty?(@seen_ids) do %>
         <div class="text-center mt-8">
           <Heroicons.archive_box class="mx-auto h-12 w-12 text-gray-400" />
           <h3 class="mt-2 text-sm font-medium text-gray-900">No activity to display</h3>
           <p class="mt-1 text-sm text-gray-500">Get started by working on an incident</p>
         </div>
       <% end %>
-      <%= for incident <- @media |> Enum.filter(& not Enum.empty?(&1.updates)) do %>
-        <div class="w-full max-w-full group" x-data>
+      <div
+        id={"#{@id}-incidents"}
+        phx-update="stream"
+        class="flex flex-col gap-8 max-w-full empty:hidden"
+      >
+        <div
+          :for={{dom_id, incident} <- @streams.media}
+          id={dom_id}
+          class="w-full max-w-full group"
+          x-data
+        >
           <.media_line_preview media={incident} />
           <ul class="rounded-lg p-4 bg-white shadow mt-2">
             <% len = min(3, length(incident.updates)) %>
@@ -110,9 +120,9 @@ defmodule PlatformWeb.UpdatesLive.PaginatedMediaUpdateFeed do
             <span x-ref="link">Open incident &rarr;</span>
           </.link>
         </div>
-      <% end %>
+      </div>
       <div class="mx-auto mt-4 mb-8 text-center text-xs">
-        <%= if not Enum.empty?(@media) and @additional_results_available do %>
+        <%= if not Enum.empty?(@seen_ids) and @additional_results_available do %>
           <button
             id="feed-load-more"
             phx-click="load_more"

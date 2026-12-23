@@ -30,9 +30,8 @@ defmodule Platform.Workers.Custodian do
 
     Logger.info("Refreshing auto-metadata.")
 
-    for media <- Material.get_media_without_auto_metadata_source_urls() do
-      Logger.info("Re-scheduling auto-metadata for #{media.slug}.")
-      Material.schedule_media_auto_metadata_update(media)
+    for media_id <- Material.get_media_ids_without_auto_metadata_source_urls() do
+      Material.schedule_media_auto_metadata_update(media_id)
     end
   end
 

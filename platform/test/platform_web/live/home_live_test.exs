@@ -119,6 +119,46 @@ defmodule PlatformWeb.HomeLiveTest do
     assert media.last_update_time
   end
 
+  test "an idle page doesn't keep its contents in memory", %{conn: conn, user: user} do
+    text = String.duplicate("a very long description ", 20)
+    media = for _ <- 1..10, do: media_fixture(%{attr_description: text}, for_user: user)
+    for m <- media, i <- 1..3, do: comment(m, user, "comment #{i}")
+
+    {:ok, view, html} = live(conn, "/home")
+    assert html =~ "a very long description"
+
+    send(view.pid, {PlatformWeb.ReleaseMemory, :release})
+    state = :sys.get_state(view.pid)
+
+    refute inspect(state, limit: :infinity, printable_limit: :infinity) =~
+             "a very long description"
+
+    {:dictionary, dictionary} = Process.info(view.pid, :dictionary)
+
+    refute Enum.any?(dictionary, fn {key, _} ->
+             is_tuple(key) and elem(key, 0) in [Projects, Material.Attribute]
+           end)
+
+    # The page remains intact and usable
+    assert render(view) =~ "a very long description"
+    assert view |> element("#feed-load-more") |> render_click() =~ "comment 3"
+  end
+
+  test "load more appends older incidents, without duplicates", %{conn: conn, user: user} do
+    media = for _ <- 1..55, do: media_fixture(%{}, for_user: user)
+    for m <- Enum.reverse(media), do: comment(m, user, "comment on #{m.slug}")
+
+    {:ok, view, html} = live(conn, "/home")
+    slugs = Enum.map(media, & &1.slug)
+
+    shown = fn html ->
+      Regex.scan(~r/comment on (\w+)/, without_search(html)) |> Enum.map(&List.last/1)
+    end
+
+    assert shown.(html) == Enum.take(slugs, 50)
+    assert view |> element("#feed-load-more") |> render_click() |> shown.() == slugs
+  end
+
   # The search palette is on every page, and also lists recent updates
   defp without_search(html) do
     html |> Floki.parse_document!() |> Floki.filter_out("#globalsearch") |> Floki.raw_html()

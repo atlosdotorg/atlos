@@ -283,6 +283,48 @@ defmodule PlatformWeb.Components do
     """
   end
 
+  # A component's slots hold on to all of the assigns of the template they are defined in, and a
+  # `live_component` keeps its slots in memory for as long as the page is open. If these were part of
+  # the main navigation, they would each keep a copy of everything on the page. So don't inline them.
+  attr :current_user, :any, required: true
+  attr :path, :any, required: true
+
+  defp new_nav_button(assigns) do
+    ~H"""
+    <.live_component
+      module={PlatformWeb.NewLive.NewComponent}
+      current_user={@current_user}
+      id="global-new-modal"
+      path={@path}
+    >
+      <div data-tooltip="Ctrl + I">
+        <.navlink label="New" request_path={@path}>
+          <Heroicons.plus mini class="text-neutral-300 group-hover:text-white h-6 w-6" />
+        </.navlink>
+      </div>
+    </.live_component>
+    """
+  end
+
+  attr :current_user, :any, required: true
+  attr :path, :any, required: true
+
+  defp search_nav_button(assigns) do
+    ~H"""
+    <.live_component
+      module={PlatformWeb.SearchLive.SearchComponent}
+      current_user={@current_user}
+      id="global-search-modal"
+    >
+      <div data-tooltip="Ctrl + K">
+        <.navlink label="Search" request_path={@path}>
+          <Heroicons.magnifying_glass mini class="text-neutral-300 group-hover:text-white h-6 w-6" />
+        </.navlink>
+      </div>
+    </.live_component>
+    """
+  end
+
   def nav(assigns) do
     name = Utils.get_instance_name()
     version = Utils.get_instance_version()
@@ -448,34 +490,10 @@ defmodule PlatformWeb.Components do
           <% end %>
           <div class="hidden md:block flex-grow"></div>
           <div class="w-full">
-            <.live_component
-              module={PlatformWeb.NewLive.NewComponent}
-              current_user={@current_user}
-              id="global-new-modal"
-              path={@path}
-            >
-              <div data-tooltip="Ctrl + I">
-                <.navlink label="New" request_path={@path}>
-                  <Heroicons.plus mini class="text-neutral-300 group-hover:text-white h-6 w-6" />
-                </.navlink>
-              </div>
-            </.live_component>
+            <.new_nav_button current_user={@current_user} path={@path} />
           </div>
           <div class="w-full">
-            <.live_component
-              module={PlatformWeb.SearchLive.SearchComponent}
-              current_user={@current_user}
-              id="global-search-modal"
-            >
-              <div data-tooltip="Ctrl + K">
-                <.navlink label="Search" request_path={@path}>
-                  <Heroicons.magnifying_glass
-                    mini
-                    class="text-neutral-300 group-hover:text-white h-6 w-6"
-                  />
-                </.navlink>
-              </div>
-            </.live_component>
+            <.search_nav_button current_user={@current_user} path={@path} />
           </div>
           <div
             :if={

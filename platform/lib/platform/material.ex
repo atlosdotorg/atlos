@@ -808,10 +808,14 @@ defmodule Platform.Material do
     )
   end
 
-  def get_media_without_auto_metadata_source_urls() do
+  @doc """
+  Gets the IDs of all media whose auto metadata was never generated, or predates `source_urls`.
+  """
+  def get_media_ids_without_auto_metadata_source_urls() do
     Repo.all(
       from(m in Media,
-        where: is_nil(m.auto_metadata) or not fragment("? \\? ?", m.auto_metadata, "source_urls")
+        where: is_nil(m.auto_metadata) or not fragment("? \\? ?", m.auto_metadata, "source_urls"),
+        select: m.id
       )
     )
   end
