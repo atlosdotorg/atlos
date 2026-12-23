@@ -534,4 +534,38 @@ defmodule PlatformWeb.MCPTest do
     refute error =~ "permission"
     assert Material.list_media() == []
   end
+
+  test "project attribute values of the wrong type are refused with a useful error" do
+    project = project_fixture()
+
+    {:ok, project} =
+      Platform.Projects.update_project(project, %{
+        attributes:
+          Enum.map(project.attributes, &Map.from_struct/1) ++
+            [%{name: "Seen on", type: :date, enabled: true}]
+      })
+
+    media = media_fixture(%{project_id: project.id})
+    token = api_token_fixture(%{project_id: project.id, permissions: [:read, :edit]})
+
+    for {name, bad, error} <- [
+          {"Seen on", "2024-02-30", "Verify the date is valid"},
+          {"Impact", "Structure", "must be an array of strings"}
+        ] do
+      id = Enum.find(project.attributes, &(&1.name == name)).id
+
+      assert tool_error(token, "update_incident_attribute", %{
+               slug: media.slug,
+               attribute: id,
+               value: bad,
+               message: "test"
+             }) =~ error
+
+      assert tool_error(token, "create_incident", %{
+               description: "a new incident",
+               sensitive: ["Not Sensitive"],
+               attributes: %{id => bad}
+             }) =~ error
+    end
+  end
 end

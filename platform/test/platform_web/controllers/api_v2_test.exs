@@ -801,4 +801,161 @@ defmodule PlatformWeb.APIV2Test do
     assert message =~ "read-only mode"
     assert Platform.Material.list_media() == []
   end
+
+  describe "project attribute values of the wrong type" do
+    setup do
+      owner = Platform.AccountsFixtures.user_fixture()
+      project = project_fixture(%{}, owner: owner)
+
+      {:ok, project} =
+        Platform.Projects.update_project(project, %{
+          attributes:
+            Enum.map(project.attributes, &Map.from_struct/1) ++
+              [
+                %{name: "Seen on", type: :date, enabled: true},
+                %{name: "Notes", type: :text, enabled: true}
+              ]
+        })
+
+      token = api_token_fixture(%{project_id: project.id, permissions: [:read, :comment, :edit]})
+
+      attribute = fn name -> Enum.find(project.attributes, &(&1.name == name)) end
+
+      post_json = fn path, body ->
+        build_conn()
+        |> put_req_header("authorization", "Bearer " <> token.value)
+        |> put_req_header("content-type", "application/json")
+        |> post(path, Jason.encode!(body))
+      end
+
+      %{
+        owner: owner,
+        project: project,
+        token: token,
+        attribute: attribute,
+        post_json: post_json,
+        media: media_fixture(%{project_id: project.id})
+      }
+    end
+
+    defp project_attribute_value(media, attribute) do
+      Material.get_media!(media.id).project_attributes
+      |> Enum.find_value(&(&1.id == attribute.id && &1.value))
+    end
+
+    @date_error "Verify the date is valid. Date must include a year, month, and day."
+
+    test "are refused when updating and creating incidents", context do
+      %{media: media, attribute: attribute, post_json: post_json} = context
+
+      for {name, bad, error} <- [
+            {"Seen on", "2024-02-30", @date_error},
+            {"Seen on", "2024-03-00", @date_error},
+            {"Seen on", "March", @date_error},
+            {"Seen on", ["2024-02-28"], @date_error},
+            {"Seen on", %{"day" => "30", "month" => "2", "year" => "2024"}, @date_error},
+            {"Notes", ["a"], "is invalid"},
+            {"Notes", %{"a" => 1}, "is invalid"},
+            {"Notes", 5, "is invalid"},
+            {"Impact", "Structure", "must be an array of strings"}
+          ] do
+        id = attribute.(name).id
+        conn = post_json.("/api/v2/update/#{media.slug}/#{id}", %{value: bad})
+        assert conn |> json_response(401) |> inspect() =~ error
+
+        conn =
+          post_json.("/api/v2/incidents/new", %{
+            "description" => "a new incident",
+            "sensitive" => ["Not Sensitive"],
+            id => bad
+          })
+
+        assert conn |> json_response(401) |> inspect() =~ error
+        assert project_attribute_value(media, attribute.(name)) == nil
+      end
+
+      assert Platform.Updates.list_updates() == []
+    end
+
+    test "don't get in the way of valid values and clearing", context do
+      %{media: media, attribute: attribute, post_json: post_json} = context
+
+      for {name, value} <- [{"Seen on", "2024-02-29"}, {"Notes", "some text"}] do
+        path = "/api/v2/update/#{media.slug}/#{attribute.(name).id}"
+
+        assert json_response(post_json.(path, %{value: value}), 200)
+        assert project_attribute_value(media, attribute.(name)) == value
+        assert json_response(post_json.(path, %{value: ""}), 200)
+        assert project_attribute_value(media, attribute.(name)) == nil
+      end
+    end
+
+    test "don't break pages or exports if they are already stored", context do
+      %{owner: owner, project: project, media: media, attribute: attribute} = context
+
+      for {name, bad} <- [
+            {"Seen on", ["2024"]},
+            {"Seen on", %{"key" => "zeroth"}},
+            {"Seen on", "2024-02-30"},
+            {"Notes", ["first"]},
+            {"Notes", %{"key" => "second"}}
+          ] do
+        # Values are now verified when saved, so replace a valid one in the database
+        placeholder = if name == "Seen on", do: "2000-01-01", else: "placeholder"
+        path = "/api/v2/update/#{media.slug}/#{attribute.(name).id}"
+        assert json_response(context.post_json.(path, %{value: placeholder}), 200)
+
+        for {table, column} <- [{"media", "project_attributes"}, {"updates", "new_value"}] do
+          Platform.Repo.query!(
+            "UPDATE #{table} SET #{column} = replace(#{column}::text, $1, $2)::jsonb",
+            [Jason.encode!(placeholder), Jason.encode!(bad)]
+          )
+        end
+
+        assert project_attribute_value(media, attribute.(name)) == bad
+      end
+
+      Memoize.invalidate()
+
+      session = Platform.Accounts.generate_user_session_token(owner)
+
+      conn = fn ->
+        build_conn()
+        |> Phoenix.ConnTest.init_test_session(%{})
+        |> Plug.Conn.put_session(:user_token, session)
+      end
+
+      for path <- [
+            "/incidents/#{media.slug}",
+            "/incidents/#{media.slug}/update/#{attribute.("Seen on").id}",
+            "/incidents/#{media.slug}/update/#{attribute.("Notes").id}",
+            "/projects/#{project.id}",
+            "/incidents?display=table",
+            "/home"
+          ] do
+        assert html_response(get(conn.(), path), 200)
+      end
+
+      html = html_response(get(conn.(), "/incidents/#{media.slug}"), 200)
+      assert html =~ "2024-02-30"
+      assert html =~ "second"
+
+      assert response(post(conn.(), "/export/incidents", %{"project_id" => project.id}), 200) =~
+               "2024-02-30"
+
+      # And they can be corrected
+      path = "/api/v2/update/#{media.slug}/#{attribute.("Seen on").id}"
+      assert json_response(context.post_json.(path, %{value: "2024-02-28"}), 200)
+      assert html_response(get(conn.(), "/incidents/#{media.slug}"), 200) =~ "28 February 2024"
+
+      # The edit form still shows valid dates, for both project and core attributes
+      path = "/api/v2/update/#{media.slug}/date"
+      assert json_response(context.post_json.(path, %{value: "2024-02-27"}), 200)
+
+      for {id, value} <- [{attribute.("Seen on").id, "2024-02-28"}, {"date", "2024-02-27"}] do
+        assert html_response(get(conn.(), "/incidents/#{media.slug}/update/#{id}"), 200) =~
+                 ~s(value="#{value}")
+      end
+    end
+  end
 end

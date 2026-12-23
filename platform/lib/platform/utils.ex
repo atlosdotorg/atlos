@@ -91,18 +91,27 @@ defmodule Platform.Utils do
         |> Calendar.strftime("%d %B %Y")
 
       str when is_binary(str) ->
-        case str |> Date.from_iso8601() |> elem(1) do
-          :invalid_format ->
-            str
-
-          date ->
+        case Date.from_iso8601(str) do
+          {:ok, date} ->
             Calendar.strftime(date, "%d %B %Y")
+
+          # Not a real date (e.g., "2024-02-30"); show it as it was entered
+          {:error, _} ->
+            str
         end
 
       _ ->
-        value
+        format_text(value)
     end
   end
+
+  @doc """
+  Format a value that should be text for display. Project attributes set before their types were
+  verified may contain any JSON value, even if the attribute is a text or a date.
+  """
+  def format_text(value) when is_binary(value) or is_nil(value), do: value
+  def format_text(%Date{} = value), do: value
+  def format_text(value), do: Jason.encode!(value)
 
   def make_keys_strings(map) do
     Enum.reduce(map, %{}, fn

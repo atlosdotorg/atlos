@@ -294,10 +294,14 @@ defmodule PlatformWeb.MCP.Tools.Helpers do
   returning to the model.
   """
   def changeset_errors(changeset) do
-    Ecto.Changeset.traverse_errors(changeset, fn {msg, opts} ->
-      Enum.reduce(opts, msg, fn {key, value}, acc ->
-        String.replace(acc, "%{#{key}}", to_string(value))
-      end)
+    Ecto.Changeset.traverse_errors(changeset, fn
+      {"is invalid", [type: {:array, type}, validation: :cast]} ->
+        "must be an array of #{type}s"
+
+      {msg, opts} ->
+        Enum.reduce(opts, msg, fn {key, value}, acc ->
+          String.replace(acc, "%{#{key}}", to_string(value))
+        end)
     end)
   end
 end
