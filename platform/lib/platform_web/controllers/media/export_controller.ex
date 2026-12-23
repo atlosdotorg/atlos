@@ -76,6 +76,7 @@ defmodule PlatformWeb.ExportController do
     sources =
       media.versions
       |> Enum.filter(&(&1.visibility == :visible))
+      |> Enum.sort_by(& &1.scoped_id)
       |> Enum.with_index(1)
       |> Enum.map(fn {item, idx} -> {"source_" <> to_string(idx), item.source_url} end)
 
