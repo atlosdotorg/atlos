@@ -6,5 +6,10 @@
       Try connecting again from the agent. If the problem continues, contact its developer.
     </p>
   </div>
-  <a href="/" class="base-button">Return home</a>
+  <div class="flex gap-4">
+    <a href="/" class="base-button">Return home</a>
+    <a :if={@return_url} href={@return_url} class="base-button">
+      Return to <%= redirect_destination(@return_url) %>
+    </a>
+  </div>
 </section>

@@ -183,8 +183,23 @@ defmodule Platform.OAuth do
 
   A code can be used once. If it is presented again, every grant issued from
   it is revoked, as the code has likely leaked (OAuth 2.1 section 4.1.3).
+
+  Clients may leave out the redirect URI, as OAuth 2.1 does; PKCE already ties
+  the code to whoever requested it.
   """
   def exchange_authorization_code(client_id, code, redirect_uri, code_verifier) do
+    # In one transaction, so that anything revoking access at the same time
+    # waits for the grant to exist and then revokes it. Errors are returned
+    # rather than rolled back, so a failed attempt still uses up the code.
+    {:ok, result} =
+      Repo.transaction(fn ->
+        do_exchange_authorization_code(client_id, code, redirect_uri, code_verifier)
+      end)
+
+    result
+  end
+
+  defp do_exchange_authorization_code(client_id, code, redirect_uri, code_verifier) do
     with %Client{} = client <- get_client_by_client_id(client_id) || {:error, :invalid_client},
          true <- is_binary(code) || {:error, :invalid_grant},
          %AuthorizationCode{} = auth_code <-
@@ -192,7 +207,7 @@ defmodule Platform.OAuth do
          true <- auth_code.client_id == client.id || {:error, :invalid_grant},
          :ok <- consume_code(auth_code),
          true <- DateTime.compare(auth_code.expires_at, now()) == :gt || {:error, :invalid_grant},
-         true <- auth_code.redirect_uri == redirect_uri || {:error, :invalid_grant},
+         true <- redirect_uri in [nil, auth_code.redirect_uri] || {:error, :invalid_grant},
          true <- pkce_valid?(auth_code.code_challenge, code_verifier) || {:error, :invalid_grant} do
       issue_grant(auth_code)
     else
@@ -414,8 +429,9 @@ defmodule Platform.OAuth do
   end
 
   @doc """
-  Revoke the grant that an access or refresh token belongs to (RFC 7009).
-  Unknown tokens are ignored, as the RFC requires.
+  Revoke the grant that an access or refresh token belongs to (RFC 7009),
+  including a refresh token that has since been replaced. Unknown tokens are
+  ignored, as the RFC requires.
   """
   def revoke_token(token) when is_binary(token) do
     hash = hash_token(token)
@@ -423,6 +439,14 @@ defmodule Platform.OAuth do
     from(g in Grant,
       where:
         (g.access_token_hash == ^hash or g.refresh_token_hash == ^hash) and is_nil(g.revoked_at)
+    )
+    |> Repo.update_all(set: [revoked_at: now()])
+
+    # After the update above, to catch a token that is replaced in the meantime
+    from(g in Grant,
+      join: u in UsedRefreshToken,
+      on: u.grant_id == g.id,
+      where: u.token_hash == ^hash and is_nil(g.revoked_at)
     )
     |> Repo.update_all(set: [revoked_at: now()])
 

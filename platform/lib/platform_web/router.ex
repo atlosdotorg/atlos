@@ -119,8 +119,8 @@ defmodule PlatformWeb.Router do
 
   pipeline :oauth_api do
     plug(RemoteIp)
-    plug(:accepts, ["json"])
     plug(PlatformWeb.Plugs.RequireMCPEnabled)
+    plug(:accepts, ["json"])
   end
 
   scope "/.well-known", PlatformWeb do
@@ -146,13 +146,17 @@ defmodule PlatformWeb.Router do
     post("/authorize", OAuthAuthorizeController, :create)
   end
 
-  pipeline :mcp_auth do
+  # Unlike the other APIs, this doesn't check the Accept header: clients ask
+  # whether we offer an event stream by requesting one, and expect a 405.
+  pipeline :mcp do
+    plug(RemoteIp)
     plug(PlatformWeb.Plugs.RequireMCPEnabled)
+    plug(:put_format, "json")
     plug(PlatformWeb.MCP.Auth)
   end
 
   scope "/mcp", PlatformWeb do
-    pipe_through([:api, :mcp_auth])
+    pipe_through(:mcp)
 
     post("/", MCPController, :handle)
     get("/", MCPController, :reject)
