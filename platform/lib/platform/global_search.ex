@@ -5,13 +5,16 @@ defmodule Platform.GlobalSearch do
 
   import Ecto.Query, warn: false
   alias Platform.Projects.Project
+  alias Platform.Projects.ProjectMembership
   alias Platform.Material.Media
+  alias Platform.Material.MediaSearchDocument
   alias Platform.Material.MediaVersion
   alias Platform.Updates.Update
   alias Platform.Accounts.User
   alias Platform.Repo
 
   alias Platform.Permissions
+  alias Platform.Utils
 
   use Memoize
 
@@ -19,6 +22,9 @@ defmodule Platform.GlobalSearch do
   Search all of Atlos for a given query string for the user.
   """
   defmemo perform_search(query, %User{} = user) when is_binary(query), expires_in: 10000 do
+    # Without any letters or digits there is nothing to search for, so treat it as a blank search.
+    query = if String.match?(query, ~r/[\p{L}\p{N}]/u), do: query, else: ""
+
     query_lower_raw = String.trim(query) |> String.downcase()
 
     query_cleaned =
@@ -29,6 +35,9 @@ defmodule Platform.GlobalSearch do
 
     query_websearch =
       query_cleaned |> String.replace(~r/\s+/, " OR ") |> String.replace(~r/[^a-zA-Z0-9\s\-]/, "")
+
+    order_for =
+      if query_websearch == "", do: recents_order_for(user), else: &Function.identity/1
 
     media_version_query =
       from(
@@ -72,15 +81,19 @@ defmodule Platform.GlobalSearch do
             )
         }
       )
+      |> order_for.()
 
     media_query =
       from(
         m in Media,
+        join: d in MediaSearchDocument,
+        on: d.media_id == m.id,
         where:
-          fragment("? @@ websearch_to_tsquery('simple', ?)", m.searchable, ^query_websearch) or
-            ilike(m.attr_description, ^"%#{query_only_alphaneumeric}%") or
-            ilike(m.searchable_text, ^"%#{query_cleaned}%") or
-            ilike(m.slug, ^"%#{query_only_alphaneumeric}%"),
+          fragment("? @@ websearch_to_tsquery('simple', ?)", d.searchable, ^query_websearch) or
+            like(d.body, fragment("lower(?)", ^Utils.contains_pattern(query_cleaned))) or
+            (like(d.body, fragment("lower(?)", ^Utils.contains_pattern(query_only_alphaneumeric))) and
+               (ilike(m.attr_description, ^"%#{query_only_alphaneumeric}%") or
+                  ilike(m.slug, ^"%#{query_only_alphaneumeric}%"))),
         join: p in assoc(m, :project),
         join: pm in assoc(p, :memberships),
         on: pm.user_id == ^user.id,
@@ -95,7 +108,7 @@ defmodule Platform.GlobalSearch do
           desc:
             fragment(
               "ts_rank_cd(?, websearch_to_tsquery('simple', ?))",
-              m.searchable,
+              d.searchable,
               ^query_websearch
             ),
           desc: m.inserted_at
@@ -110,11 +123,12 @@ defmodule Platform.GlobalSearch do
           cd_rank:
             fragment(
               "ts_rank_cd(?, websearch_to_tsquery('simple', ?))",
-              m.searchable,
+              d.searchable,
               ^query_websearch
             )
         }
       )
+      |> order_for.()
 
     users_query =
       from(
@@ -185,6 +199,7 @@ defmodule Platform.GlobalSearch do
             )
         }
       )
+      |> order_for.()
 
     updates_query =
       from(
@@ -228,6 +243,7 @@ defmodule Platform.GlobalSearch do
         }
       )
       |> Platform.Updates.preload_fields()
+      |> order_for.()
 
     # Run each query in parallel
     [media_version_results, media_results, users_results, projects_results, updates_results] =
@@ -264,5 +280,32 @@ defmodule Platform.GlobalSearch do
       projects: projects_results,
       updates: updates_results
     }
+  end
+
+  # The search box runs a blank search on every page mount. With no search terms, every matching row
+  # is an "exact match" of rank zero, so the ranked order is just recency, which Postgres can compute
+  # without ranking every row. Returns a function that orders a search query accordingly.
+  defp recents_order_for(%User{} = user) do
+    accessible_media =
+      from(pm in ProjectMembership,
+        join: m in Media,
+        on: m.project_id == pm.project_id,
+        where: pm.user_id == ^user.id
+      )
+
+    if Repo.exists?(accessible_media |> offset(5000)) do
+      # Walk the index on `inserted_at` from the newest row until we've found enough of the user's.
+      fn query ->
+        query |> exclude(:order_by) |> order_by([x], desc: x.inserted_at, desc: x.id)
+      end
+    else
+      # For users with little data, that walk could cover the entire table. Ordering by an expression
+      # rules out the index, so Postgres instead finds and sorts just the rows the user can access.
+      fn query ->
+        query
+        |> exclude(:order_by)
+        |> order_by([x], desc: fragment("? + interval '0'", x.inserted_at), desc: x.id)
+      end
+    end
   end
 end

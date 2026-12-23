@@ -34,6 +34,19 @@ defmodule Platform.Material.MediaSearch do
     page: :integer
   }
 
+  @doc """
+  Query expression for whether the user has an unread notification about the media.
+  """
+  defmacro has_unread_notification(media_id, user_id) do
+    quote do
+      fragment(
+        "EXISTS (SELECT 1 FROM notifications n WHERE n.media_id = ? AND n.user_id = ? AND NOT n.read)",
+        unquote(media_id),
+        type(unquote(user_id), :binary_id)
+      )
+    end
+  end
+
   def changeset(params \\ %{}) do
     data = %{}
 
@@ -243,9 +256,16 @@ defmodule Platform.Material.MediaSearch do
         queryable
 
       {:ok, value} ->
-        from q in queryable,
-          join: u in assoc(q, :updates),
-          where: u.type != :comment and u.user_id == ^value
+        # An editor usually has several updates per incident, so joining would duplicate results
+        where(
+          queryable,
+          [m],
+          fragment(
+            "EXISTS (SELECT 1 FROM updates u WHERE u.media_id = ? AND u.user_id = ? AND u.type != 'comment')",
+            m.id,
+            type(^value, :binary_id)
+          )
+        )
     end
   end
 
@@ -256,9 +276,7 @@ defmodule Platform.Material.MediaSearch do
         queryable
 
       true ->
-        from q in queryable,
-          join: n in assoc(q, :notifications),
-          where: n.user_id == ^current_user.id and n.read == false
+        where(queryable, [m], has_unread_notification(m.id, ^current_user.id))
     end
   end
 

@@ -1,3 +1,7 @@
 #!/bin/sh
-./bin/migrate
-exec ./bin/server
+# Don't start if a migration fails: the app may depend on it, and a failed deploy is much easier to
+# notice than, e.g., incidents that are missing from search.
+set -e
+cd -P -- "$(dirname -- "$0")"
+./migrate
+exec ./server

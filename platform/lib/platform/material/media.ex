@@ -1,8 +1,10 @@
 defmodule Platform.Material.Media do
   use Ecto.Schema
   import Ecto.Changeset
+  import Ecto.Query, only: [select: 3, union: 2, where: 3]
   alias Platform.Utils
   alias Platform.Material.Attribute
+  alias Platform.Material.MediaSearchDocument
   alias Platform.Material.MediaSubscription
   alias Platform.Projects
   alias Platform.Permissions
@@ -452,10 +454,23 @@ defmodule Platform.Material.Media do
   end
 
   @doc """
-  Perform a text search on the given queryable. Will also query associated media versions.
+  Perform a text search on the given queryable. Matches incidents that contain the search terms as
+  words, or that literally contain the search terms (e.g., as part of a word).
   """
   def text_search(search_terms, queryable \\ Media) do
-    Utils.text_search(search_terms, queryable, search_literal: true)
+    search_terms = Utils.strip_project_code_from_slugs(search_terms)
+
+    word_matches =
+      search_terms |> Utils.text_search(MediaSearchDocument) |> select([d], d.media_id)
+
+    literal_matches =
+      MediaSearchDocument
+      |> where([d], like(d.body, fragment("lower(?)", ^Utils.contains_pattern(search_terms))))
+      |> select([d], d.media_id)
+
+    # This is a union rather than an `or` because each side can be answered (almost) entirely from
+    # its own index. With an `or`, Postgres has to load and re-check the full document of each match.
+    where(queryable, [m], m.id in subquery(union(word_matches, ^literal_matches)))
   end
 
   def slug_to_display(media) do

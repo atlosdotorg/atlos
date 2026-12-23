@@ -46,8 +46,7 @@ defmodule Platform.Utils do
     if is_nil(media.project) do
       []
     else
-      project_attributes =
-        Platform.Projects.get_project_attributes(media.project)
+      project_attributes = Platform.Projects.get_project_attributes(media.project)
 
       deprecated_attributes =
         Platform.Material.Attribute.attributes() |> Enum.filter(&(&1.deprecated == true))
@@ -329,32 +328,32 @@ defmodule Platform.Utils do
     System.get_env("CONTAINER_APP_REPLICA_NAME", "replica info unknown")
   end
 
-  def text_search(search_terms, queryable, opts \\ []) do
-    # First, detect if they have entered a slug with a project code into the query. If so, we add a version of the slug without the project code to the query.
-    # This is to make it possible to search for "ATL-123" and get results for "123".
-    # This is a bit hacky, but it works.
-    search_terms = Regex.replace(@identifier_regex_with_project_and_no_tags, search_terms, "\\2")
+  @doc """
+  If the search terms include a slug with a project code, removes the project code. This makes it
+  possible to search for "ATL-123" and get results for "123". This is a bit hacky, but it works.
+  """
+  def strip_project_code_from_slugs(search_terms) do
+    Regex.replace(@identifier_regex_with_project_and_no_tags, search_terms, "\\2")
+  end
+
+  @doc """
+  Builds a LIKE/ILIKE pattern that matches strings that contain the given text literally.
+  """
+  def contains_pattern(text) do
+    "%" <> String.replace(text, ["\\", "%", "_"], &("\\" <> &1)) <> "%"
+  end
+
+  def text_search(search_terms, queryable) do
+    search_terms = strip_project_code_from_slugs(search_terms)
 
     wrapped =
       if String.starts_with?(search_terms, "\""), do: search_terms, else: "\"#{search_terms}\""
 
-    search_literal = Keyword.get(opts, :search_literal, false)
-
-    if search_literal do
-      queryable
-      |> where(
-        [q],
-        fragment("? @@ websearch_to_tsquery('simple', ?)", q.searchable, ^search_terms) or
-          fragment("? @@ websearch_to_tsquery('simple', ?)", q.searchable, ^wrapped) or
-          ilike(q.searchable_text, ^"%#{search_terms}%")
-      )
-    else
-      queryable
-      |> where(
-        [q],
-        fragment("? @@ websearch_to_tsquery('simple', ?)", q.searchable, ^search_terms) or
-          fragment("? @@ websearch_to_tsquery('simple', ?)", q.searchable, ^wrapped)
-      )
-    end
+    queryable
+    |> where(
+      [q],
+      fragment("? @@ websearch_to_tsquery('simple', ?)", q.searchable, ^search_terms) or
+        fragment("? @@ websearch_to_tsquery('simple', ?)", q.searchable, ^wrapped)
+    )
   end
 end

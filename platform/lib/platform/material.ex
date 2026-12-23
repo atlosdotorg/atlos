@@ -17,6 +17,7 @@ defmodule Platform.Material do
   alias Platform.Material.Attribute
   alias Platform.Material.MediaVersion
   alias Platform.Material.MediaSubscription
+  require Platform.Material.MediaSearch, as: MediaSearch
   alias Platform.Utils
   alias Platform.Updates
   alias Platform.Accounts.User
@@ -60,6 +61,7 @@ defmodule Platform.Material do
     |> hydrate_media_query()
     |> order_by(desc: :inserted_at)
     |> Repo.all()
+    |> link_updates_to_media()
   end
 
   defp _query_media(query, opts) do
@@ -94,6 +96,7 @@ defmodule Platform.Material do
   def query_media(query \\ Media, opts \\ []) do
     _query_media(query, opts)
     |> Repo.all()
+    |> link_updates_to_media()
   end
 
   @doc """
@@ -104,6 +107,7 @@ defmodule Platform.Material do
     # Fallback for null/equal values
     |> order_by(desc: :id)
     |> Repo.paginate(opts)
+    |> link_updates_to_media()
   end
 
   @doc """
@@ -131,39 +135,38 @@ defmodule Platform.Material do
     user = Keyword.get(opts, :restrict_to_user)
     project_id = Keyword.get(opts, :restrict_to_project_id)
 
-    filter_user =
-      if is_nil(user) do
-        true
-      else
-        dynamic([m, update: u], u.user_id == ^user.id)
-      end
+    # Aggregate the most recent (matching) update per media first, so that we sort and limit
+    # ~one row per media instead of window-functioning over every (media x update) pair.
+    latest_updates =
+      from(u in Platform.Updates.Update,
+        group_by: u.media_id,
+        select: %{media_id: u.media_id, last_update_time: max(u.inserted_at)}
+      )
+      |> then(fn q -> if is_nil(user), do: q, else: where(q, [u], u.user_id == ^user.id) end)
+      |> then(fn q ->
+        if is_nil(project_id),
+          do: q,
+          else:
+            join(q, :inner, [u], m in Media,
+              on: m.id == u.media_id and m.project_id == ^project_id
+            )
+      end)
 
-    filter_project_id =
-      if is_nil(project_id) do
-        true
-      else
-        dynamic([m, update: u], m.project_id == ^project_id)
-      end
-
-    query =
-      Media
-      |> join(:left, [m], u in assoc(m, :updates), as: :update)
-      |> where([m, update: u], ^filter_user)
-      |> where([m, update: u], ^filter_project_id)
-      |> preload([m, update: u], updates: u)
-      |> preload([m, update: u], updates: [media: [:project]])
-      |> select_merge([m, update: u], %{
-        last_update_time: fragment("MAX(?) OVER (PARTITION BY ?)", u.inserted_at, m.id)
-      })
-      |> limit(^Keyword.get(opts, :limit, 25))
-      |> offset(^Keyword.get(opts, :offset, 0))
-
-    _query_media(query, Keyword.put(opts, :distinct, false))
-    |> prepend_order_by([m, update: u],
-      desc: fragment("MAX(?) OVER (PARTITION BY ?)", u.inserted_at, m.id),
-      desc: m.id
-    )
+    Media
+    |> join(:inner, [m], l in subquery(latest_updates), on: l.media_id == m.id, as: :latest)
+    |> select_merge([m, latest: l], %{last_update_time: l.last_update_time})
+    |> _query_media(opts)
+    |> prepend_order_by([m, latest: l], desc: l.last_update_time, desc: m.id)
+    |> limit(^Keyword.get(opts, :limit, 25))
     |> Repo.all()
+    |> restrict_updates_to_user(user)
+    |> link_updates_to_media()
+  end
+
+  defp restrict_updates_to_user(media, nil), do: media
+
+  defp restrict_updates_to_user(media, %User{id: user_id}) do
+    Enum.map(media, fn m -> %{m | updates: Enum.filter(m.updates, &(&1.user_id == user_id))} end)
   end
 
   @doc """
@@ -175,6 +178,7 @@ defmodule Platform.Material do
     |> order_by(desc: :inserted_at)
     |> hydrate_media_query()
     |> Repo.all()
+    |> link_updates_to_media()
   end
 
   defp preload_media_versions(query) do
@@ -183,16 +187,32 @@ defmodule Platform.Material do
 
   defp preload_media_updates(query) do
     # TODO: should this be pulled into the Updates context somehow?
+    # Note: we don't preload `media` on updates -- that would re-fetch the parent media (with all of
+    # its attribute data) a second time. `link_updates_to_media/1` points it at the parent instead.
     query
     |> preload(
       updates: [
         :user,
         :media_version,
-        :api_token,
-        media: [:project]
+        :api_token
       ]
     )
   end
+
+  defp link_updates_to_media(%Media{updates: updates} = media) when is_list(updates) do
+    %{media | updates: Enum.map(updates, &%{&1 | media: media})}
+  end
+
+  defp link_updates_to_media(%Media{} = media), do: media
+  defp link_updates_to_media(nil), do: nil
+
+  defp link_updates_to_media(results) when is_list(results),
+    do: Enum.map(results, &link_updates_to_media/1)
+
+  defp link_updates_to_media(%{entries: entries} = page),
+    do: %{page | entries: link_updates_to_media(entries)}
+
+  defp link_updates_to_media(other), do: other
 
   defp preload_media_project(query) do
     query |> preload(project: [memberships: [:user]])
@@ -209,10 +229,11 @@ defmodule Platform.Material do
   end
 
   defp apply_user_fields(media_query, %User{} = user, opts) do
+    # Subscriptions and assignments are unique per user and media, so joining them can't duplicate
+    # rows. Unread notifications aren't, so we check whether one exists instead of joining them:
+    # joining would require a `distinct` over every column, which forces Postgres to read and sort
+    # the full contents of every matching incident before it can apply a limit.
     from(m in media_query,
-      left_join: n in Platform.Notifications.Notification,
-      as: :notification,
-      on: n.media_id == m.id and n.user_id == ^user.id and not n.read,
       left_join: s in Platform.Material.MediaSubscription,
       as: :subscription,
       on: s.media_id == m.id and s.user_id == ^user.id,
@@ -220,17 +241,16 @@ defmodule Platform.Material do
       as: :assignment,
       on: a.media_id == m.id and a.user_id == ^user.id,
       select_merge: %{
-        has_unread_notification: not is_nil(n),
+        has_unread_notification: MediaSearch.has_unread_notification(m.id, ^user.id),
         has_subscription: not is_nil(s),
         is_assigned: not is_nil(a)
       },
-      where: ^(not Keyword.get(opts, :limit_to_unread_notifications, false)) or not is_nil(n),
       where: ^(not Keyword.get(opts, :limit_to_subscriptions, false)) or not is_nil(s),
       where: ^(not Keyword.get(opts, :limit_to_assignments, false)) or not is_nil(a)
     )
     |> then(fn query ->
-      if Keyword.get(opts, :distinct, true) do
-        query |> distinct(true)
+      if Keyword.get(opts, :limit_to_unread_notifications, false) do
+        where(query, [m], MediaSearch.has_unread_notification(m.id, ^user.id))
       else
         query
       end
@@ -299,7 +319,7 @@ defmodule Platform.Material do
       ** (Ecto.NoResultsError)
 
   """
-  def get_media!(id), do: Repo.get!(Media |> hydrate_media_query(), id)
+  def get_media!(id), do: Repo.get!(Media |> hydrate_media_query(), id) |> link_updates_to_media()
 
   @doc """
   Gets a single media.
@@ -314,7 +334,8 @@ defmodule Platform.Material do
       iex> get_media(456)
       nil
   """
-  def get_media(id, opts \\ []), do: Repo.get(Media |> hydrate_media_query(opts), id)
+  def get_media(id, opts \\ []),
+    do: Repo.get(Media |> hydrate_media_query(opts), id) |> link_updates_to_media()
 
   @doc """
   Creates a media.
@@ -434,6 +455,7 @@ defmodule Platform.Material do
     Media
     |> hydrate_media_query()
     |> Repo.get_by(slug: get_raw_slug(slug))
+    |> link_updates_to_media()
   end
 
   @doc """

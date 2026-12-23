@@ -51,8 +51,39 @@ defmodule Platform.Material.Attribute do
   end
 
   def attributes(opts \\ []) do
-    project = Keyword.get(opts, :project)
+    attribute_index(Keyword.get(opts, :project)).list
+  end
 
+  # Building the attribute list is O(number of attributes) and is called per table cell, so we
+  # cache an index (list, by-name map, parent->children map) in the process dictionary. We keep one
+  # entry per project, alongside the project attributes it was built from (the only input to
+  # `build_attributes/1` that varies), and rebuild it if they differ. (`updated_at` is too coarse to
+  # detect rapid edits.) The comparison is only cheap if both sides are the same term in memory, so
+  # on a hit we remember the caller's copy, which it'll likely use for its next calls, too.
+  defp attribute_index(project) do
+    key = {__MODULE__, :index, project && project.id}
+    project_attributes = project && project.attributes
+
+    case Process.get(key) do
+      {^project_attributes, index} ->
+        Process.put(key, {project_attributes, index})
+        index
+
+      _ ->
+        list = build_attributes(project)
+
+        index = %{
+          list: list,
+          by_name: Map.new(list, &{to_string(&1.name), &1}),
+          children: Enum.group_by(list, &to_string(&1.parent))
+        }
+
+        Process.put(key, {project_attributes, index})
+        index
+    end
+  end
+
+  defp build_attributes(project) do
     project_attrs =
       if project do
         Platform.Projects.get_project_attributes(project)
@@ -615,7 +646,7 @@ defmodule Platform.Material.Attribute do
         name_or_id
       end
 
-    value = Enum.find(attributes(opts), &(&1.name |> to_string() == real_name))
+    value = Map.get(attribute_index(Keyword.get(opts, :project)).by_name, real_name)
 
     case value do
       nil ->
@@ -1324,7 +1355,6 @@ defmodule Platform.Material.Attribute do
   """
   def get_children(parent_name, opts \\ []) do
     # We convert to a string so that we support both atom and string names.
-    name_str = to_string(parent_name)
-    attributes(opts) |> Enum.filter(&(to_string(&1.parent) == name_str))
+    Map.get(attribute_index(Keyword.get(opts, :project)).children, to_string(parent_name), [])
   end
 end
