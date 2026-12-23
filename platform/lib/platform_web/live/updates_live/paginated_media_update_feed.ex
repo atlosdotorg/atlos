@@ -3,7 +3,7 @@ defmodule PlatformWeb.UpdatesLive.PaginatedMediaUpdateFeed do
   alias Platform.Material
   alias Platform.Permissions
 
-  @initial_page_size 50
+  # More incidents are loaded as the user scrolls
   @page_size 10
 
   def update(assigns, socket) do
@@ -14,11 +14,15 @@ defmodule PlatformWeb.UpdatesLive.PaginatedMediaUpdateFeed do
       |> assign_new(:restrict_to_user, fn -> nil end)
       |> assign_new(:restrict_to_project_id, fn -> nil end)
 
+    # If the user has scrolled already, reload everything they've loaded, rather than start over
+    pagination_index = Map.get(socket.assigns, :pagination_index, 0)
+    media = get_feed_media(socket, limit: @page_size * (pagination_index + 1))
+
     {:ok,
      socket
-     |> assign(:pagination_index, 0)
+     |> assign(:pagination_index, pagination_index)
      |> assign(:seen_ids, MapSet.new())
-     |> stream_media(get_feed_media(socket, limit: @initial_page_size), reset: true)}
+     |> stream_media(media, reset: true)}
   end
 
   # We don't need the incidents once they've been rendered, so we stream them rather than keep them in
@@ -54,7 +58,7 @@ defmodule PlatformWeb.UpdatesLive.PaginatedMediaUpdateFeed do
   end
 
   def handle_event("load_more", _params, socket, depth \\ 10) do
-    offset = @initial_page_size + @page_size * socket.assigns.pagination_index
+    offset = @page_size * (socket.assigns.pagination_index + 1)
     results = get_feed_media(socket, offset: offset, limit: @page_size)
 
     new_socket =
@@ -127,6 +131,8 @@ defmodule PlatformWeb.UpdatesLive.PaginatedMediaUpdateFeed do
             id="feed-load-more"
             phx-click="load_more"
             phx-target={@myself}
+            phx-hook="LoadMoreOnScroll"
+            data-list={"#{@id}-incidents"}
             class="text-button"
             phx-disable-with="Loading..."
           >
