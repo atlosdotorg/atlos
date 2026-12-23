@@ -288,7 +288,7 @@ defmodule Platform.GlobalSearch do
     }
   end
 
-  # The search box runs a blank search on every page mount. With no search terms, every matching row
+  # The search box runs a blank search whenever it's opened. With no search terms, every matching row
   # is an "exact match" of rank zero, so the ranked order is just recency, which Postgres can compute
   # without ranking every row. Returns a function that orders a search query accordingly.
   defp recents_order_for(%User{} = user) do

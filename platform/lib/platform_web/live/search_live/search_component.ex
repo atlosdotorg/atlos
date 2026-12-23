@@ -16,13 +16,20 @@ defmodule PlatformWeb.SearchLive.SearchComponent do
   def mount(socket), do: {:ok, socket, temporary_assigns: [results: %{}]}
 
   def update(assigns, socket) do
-    socket =
-      socket
-      |> assign(assigns)
-
+    # This component is on every page, but most page views don't involve a search. So we only search
+    # once it's opened.
     {:ok,
      socket
-     |> assign_results("")}
+     |> assign(assigns)
+     |> assign_new(:query, fn -> "" end)
+     |> assign_new(:loaded, fn -> false end)
+     |> assign_new(:result_order, fn -> [] end)
+     |> assign_new(:has_any_results, fn -> false end)
+     |> assign_new(:total_results, fn -> 0 end)}
+  end
+
+  def handle_event("open", _params, socket) do
+    {:noreply, socket |> assign_results(socket.assigns.query)}
   end
 
   def handle_event("search", %{"query" => query}, socket) do
@@ -73,6 +80,7 @@ defmodule PlatformWeb.SearchLive.SearchComponent do
       |> Enum.into(%{})
 
     socket
+    |> assign(:loaded, true)
     |> assign(:query, query)
     |> assign(:results, results_with_ordinals)
     |> assign(:result_order, result_order)
@@ -112,6 +120,7 @@ defmodule PlatformWeb.SearchLive.SearchComponent do
           this.selectDebounceStart = new Date().getTime()
 
           if (val) {
+            this.$root.dispatchEvent(new CustomEvent('globalsearch:open'))
             window.stopBodyScroll()
           } else {
             window.resumeBodyScroll()
@@ -130,6 +139,9 @@ defmodule PlatformWeb.SearchLive.SearchComponent do
         }
       }"
       id="globalsearch"
+      phx-hook="GlobalSearch"
+      phx-target={@myself}
+      x-bind:data-open="active"
       class="w-full flex flex-col items-center"
       x-on:keydown.escape.window.prevent="setActive(false)"
       x-on:keydown.ctrl.k.window.prevent="setActive(!active)"
@@ -401,7 +413,13 @@ defmodule PlatformWeb.SearchLive.SearchComponent do
                   <% end %>
                 <% end %>
               </ul>
-              <div :if={not @has_any_results} class="px-6 py-14 text-center text-sm sm:px-14">
+              <div :if={not @loaded} class="px-6 py-14 text-center text-sm text-gray-500 sm:px-14">
+                Loading...
+              </div>
+              <div
+                :if={@loaded and not @has_any_results}
+                class="px-6 py-14 text-center text-sm sm:px-14"
+              >
                 <svg
                   class="mx-auto h-6 w-6 text-gray-400"
                   fill="none"

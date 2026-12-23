@@ -172,10 +172,11 @@ defmodule Platform.Material do
       status: m.attr_status,
       geolocation: m.attr_geolocation,
       project_id: m.project_id,
-      display_color: p.color,
+      display_color: p.color
     })
     |> limit(^Keyword.get(opts, :limit, 100_000))
-    |> Repo.all()  # Note: Changed from Repo.query() to Repo.all()
+    # Note: Changed from Repo.query() to Repo.all()
+    |> Repo.all()
   end
 
   @doc """
@@ -185,11 +186,77 @@ defmodule Platform.Material do
     opts |> list_recently_updated_media_ids() |> get_recently_updated_media_by_ids(opts)
   end
 
+  # How many of the latest updates `list_recently_updated_media_ids/1` considers; `nil` is all of them
+  @recent_update_windows [1_000, 20_000, nil]
+
   @doc """
   Like `get_recently_updated_media_paginated/1`, but only returns a list of `{media_id, last_update_time}`.
   """
   def list_recently_updated_media_ids(opts \\ []) do
-    user = Keyword.get(opts, :restrict_to_user)
+    needed = Keyword.get(opts, :offset, 0) + Keyword.get(opts, :limit, 25)
+
+    # The most recent updates usually include enough incidents, so there's no need to go through every
+    # update ever made. An incident's position only depends on its latest update, so whatever we find
+    # by only considering updates after some time is exactly the start of the full list. If it's too
+    # short, look further back.
+    @recent_update_windows
+    |> Enum.filter(&(is_nil(&1) or &1 > needed))
+    |> Enum.reduce_while(nil, fn window, _ ->
+      cutoff = window && nth_latest_update_time(window, opts)
+      results = opts |> recently_updated_media_ids_query(cutoff) |> Repo.all()
+
+      if is_nil(cutoff) or length(results) >= needed do
+        {:halt, results |> Enum.drop(Keyword.get(opts, :offset, 0))}
+      else
+        {:cont, nil}
+      end
+    end)
+  end
+
+  # The time of the user's `n`th latest update (or anyone's), or nil if there aren't that many
+  defp nth_latest_update_time(n, opts) do
+    from(u in Platform.Updates.Update,
+      order_by: [desc: u.inserted_at],
+      offset: ^n,
+      limit: 1,
+      select: u.inserted_at
+    )
+    |> restrict_updates_query_to_user(Keyword.get(opts, :restrict_to_user))
+    |> Repo.one()
+  end
+
+  defp restrict_updates_query_to_user(query, nil), do: query
+  defp restrict_updates_query_to_user(query, user), do: where(query, [u], u.user_id == ^user.id)
+
+  # `apply_user_fields/3` already applies these limits, but it's much faster to ignore the updates of
+  # all other incidents to begin with.
+  defp restrict_updates_query_to_users_media(query, nil, _opts), do: query
+
+  defp restrict_updates_query_to_users_media(query, %User{} = user, opts) do
+    [
+      limit_to_unread_notifications:
+        from(n in Platform.Notifications.Notification,
+          where: n.user_id == ^user.id and not n.read and not is_nil(n.media_id),
+          select: n.media_id
+        ),
+      limit_to_subscriptions:
+        from(s in Platform.Material.MediaSubscription,
+          where: s.user_id == ^user.id,
+          select: s.media_id
+        ),
+      limit_to_assignments:
+        from(a in Platform.Material.MediaAssignment,
+          where: a.user_id == ^user.id,
+          select: a.media_id
+        )
+    ]
+    |> Enum.filter(fn {option, _} -> Keyword.get(opts, option, false) end)
+    |> Enum.reduce(query, fn {_, media_ids}, q ->
+      where(q, [u], u.media_id in subquery(media_ids))
+    end)
+  end
+
+  defp recently_updated_media_ids_query(opts, cutoff) do
     project_id = Keyword.get(opts, :restrict_to_project_id)
 
     # Aggregate the most recent (matching) update per media first, so that we sort and limit
@@ -199,7 +266,9 @@ defmodule Platform.Material do
         group_by: u.media_id,
         select: %{media_id: u.media_id, last_update_time: max(u.inserted_at)}
       )
-      |> then(fn q -> if is_nil(user), do: q, else: where(q, [u], u.user_id == ^user.id) end)
+      |> restrict_updates_query_to_user(Keyword.get(opts, :restrict_to_user))
+      |> then(fn q -> if is_nil(cutoff), do: q, else: where(q, [u], u.inserted_at > ^cutoff) end)
+      |> restrict_updates_query_to_users_media(Keyword.get(opts, :for_user), opts)
       |> then(fn q ->
         if is_nil(project_id),
           do: q,
@@ -209,16 +278,17 @@ defmodule Platform.Material do
             )
       end)
 
+    limit = Keyword.get(opts, :offset, 0) + Keyword.get(opts, :limit, 25)
+
     Media
     |> join(:inner, [m], l in subquery(latest_updates), on: l.media_id == m.id, as: :latest)
     |> apply_user_fields(Keyword.get(opts, :for_user), opts)
-    |> _query_media(Keyword.put(opts, :hydrate, false))
+    |> _query_media(opts |> Keyword.put(:hydrate, false) |> Keyword.delete(:offset))
     |> exclude(:select)
     |> exclude(:order_by)
     |> order_by([m, latest: l], desc: l.last_update_time, desc: m.id)
-    |> limit(^Keyword.get(opts, :limit, 25))
+    |> limit(^limit)
     |> select([m, latest: l], {m.id, l.last_update_time})
-    |> Repo.all()
   end
 
   @doc """
@@ -748,7 +818,9 @@ defmodule Platform.Material do
     applied_options = Keyword.merge([limit: 50], opts)
 
     query
-    |> then(fn q -> if Keyword.get(opts, :preload_media, true), do: preload(q, :media), else: q end)
+    |> then(fn q ->
+      if Keyword.get(opts, :preload_media, true), do: preload(q, :media), else: q
+    end)
     # Fallback for null/equal values
     |> order_by(desc: :id)
     |> Repo.paginate(applied_options)
