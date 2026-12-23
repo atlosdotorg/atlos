@@ -73,6 +73,15 @@ defmodule PlatformWeb.ProjectsLive.EditComponent do
     |> Enum.filter(&(&1.pane != :metadata && is_nil(&1.parent)))
   end
 
+  # `inputs_for` validates each attribute, which is slow for attributes with many options. Since we use
+  # it for each group (always with all of the attributes), we validate them ahead of time.
+  defp validated_attributes_field(form) do
+    changesets = form.impl.to_form(form.source, form, :attributes, []) |> Enum.map(& &1.source)
+
+    source = %{form.source | changes: Map.put(form.source.changes, :attributes, changesets)}
+    %{form | source: source}[:attributes]
+  end
+
   def handle_event("close", _params, socket) do
     send(self(), {:close, nil})
     {:noreply, socket}
@@ -942,6 +951,7 @@ defmodule PlatformWeb.ProjectsLive.EditComponent do
                             Enum.map(attr_group.member_ids, &{&1, attr_group.id})
                           end)
                           |> Enum.into(%{}) %>
+                        <% attributes_field = validated_attributes_field(f) %>
                         <section
                           :for={group <- [:core, :unassigned] ++ @project.attribute_groups}
                           data-sortable-id={if is_atom(group), do: group, else: to_string(group.id)}
@@ -1086,7 +1096,7 @@ defmodule PlatformWeb.ProjectsLive.EditComponent do
                                       <.inputs_for
                                         :let={f_attr}
                                         id={"attr-form-#{group_id}-#{@custom_attribute_changeset_nonce}"}
-                                        field={f[:attributes]}
+                                        field={attributes_field}
                                       >
                                         <% attr_group_id =
                                           attr_ids_to_group[
@@ -1182,7 +1192,7 @@ defmodule PlatformWeb.ProjectsLive.EditComponent do
                             <div class="flex flex-col mt-12">
                               <.inputs_for
                                 :let={f_attr}
-                                field={f[:attributes]}
+                                field={attributes_field}
                                 id="edit-decorator"
                                 skip_hidden={true}
                               >
