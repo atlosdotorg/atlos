@@ -55,9 +55,12 @@ defmodule PlatformWeb.ProjectsLive.Show do
      |> assign(:full_width, true)
      |> assign(
        :status_statistics,
-       Material.status_overview_statistics(
-         project_id: project.id,
-         for_user: socket.assigns.current_user
+       if(socket.assigns.live_action == :overview,
+         do:
+           Material.status_overview_statistics(
+             project_id: project.id,
+             for_user: socket.assigns.current_user
+           )
        )
      )}
   end

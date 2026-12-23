@@ -37,7 +37,9 @@ defmodule PlatformWeb.APIV1Controller do
       results =
         pagination_function.(
           sort: "modified_desc",
-          after: page
+          after: page,
+          # We don't report the total
+          include_total_count: false
         )
 
       json(conn, %{
@@ -63,7 +65,7 @@ defmodule PlatformWeb.APIV1Controller do
       Material.query_media_versions_paginated(
         Material.MediaVersion
         |> Ecto.Query.order_by(desc: :inserted_at),
-        opts
+        Keyword.put(opts, :preload_media, false)
       )
     end)
   end
@@ -73,8 +75,9 @@ defmodule PlatformWeb.APIV1Controller do
       Material.query_media_paginated(
         Material.Media
         |> Ecto.Query.order_by(desc: :inserted_at),
-        opts
+        Keyword.put(opts, :preload_updates, false)
       )
+      |> Map.update!(:entries, &Material.preencode_projects/1)
     end)
   end
 end

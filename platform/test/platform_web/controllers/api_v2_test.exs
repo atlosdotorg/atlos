@@ -146,6 +146,34 @@ defmodule PlatformWeb.APIV2Test do
     assert final_next == nil
   end
 
+  test "GET /api/v2/updates for a single incident" do
+    project = project_fixture()
+    token = api_token_fixture(%{project_id: project.id})
+
+    [media, other, inaccessible] =
+      for project_id <- [project.id, project.id, project_fixture().id] do
+        media = media_fixture(%{project_id: project_id})
+        {:ok, _} = Updates.post_bot_comment(media, "on #{media.slug}")
+        media
+      end
+
+    request = fn slug ->
+      build_conn()
+      |> put_req_header("authorization", "Bearer " <> token.value)
+      |> get("/api/v2/updates", %{slug: slug})
+    end
+
+    for %{slug: slug, id: id} <- [media, other] do
+      assert %{"results" => [result], "next" => nil} = json_response(request.(slug), 200)
+      assert %{"media_id" => ^id, "user" => %{"username" => username}} = result
+      assert result["explanation"] == "on #{slug}"
+      assert username == Platform.Accounts.get_auto_account().username
+    end
+
+    assert json_response(request.(inaccessible.slug), 401) == %{"error" => "media not found"}
+    assert json_response(request.("ATL-NOPE"), 401) == %{"error" => "media not found"}
+  end
+
   test "GET /api/v2/source_material", %{conn: conn} do
     noauth_conn = get(conn, "/api/v2/source_material")
     assert json_response(noauth_conn, 401) == %{"error" => "invalid token or token not found"}

@@ -17,7 +17,7 @@ defmodule PlatformWeb.MediaLive.Card do
      |> assign(:iframe_mode, true)
      |> assign(:connect_websocket, false)
      |> assign(:_no_background, true)
-     |> assign(:media, Material.get_full_media_by_slug(slug))}
+     |> assign(:media, Material.get_full_media_by_slug(slug, preload_updates: false))}
   end
 
   def render(assigns) do

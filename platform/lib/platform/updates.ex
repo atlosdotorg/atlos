@@ -38,6 +38,39 @@ defmodule Platform.Updates do
     Repo.all(query)
   end
 
+  @doc """
+  Summarizes the updates posted after the given time: how many there were, how many users and
+  incidents were involved, and the projects they were in.
+  """
+  def activity_statistics(inserted_after) do
+    recent = from(u in Update, where: u.inserted_at > ^inserted_after)
+
+    counts =
+      from(u in recent,
+        select: %{
+          updates: count(),
+          # Updates without a user (i.e., those made via the API) collectively count as one user
+          users:
+            count(u.user_id, :distinct) +
+              fragment("(CASE WHEN bool_or(? IS NULL) THEN 1 ELSE 0 END)", u.user_id),
+          incidents: count(u.media_id, :distinct)
+        }
+      )
+      |> Repo.one()
+
+    media_ids = from(u in recent, distinct: true, select: u.media_id)
+    project_ids = from(m in Media, where: m.id in subquery(media_ids), select: m.project_id)
+
+    projects =
+      from(p in Platform.Projects.Project,
+        where: p.id in subquery(project_ids),
+        order_by: [asc: p.name, asc: p.id]
+      )
+      |> Repo.all()
+
+    Map.put(counts, :projects, projects)
+  end
+
   def preload_fields(queryable) do
     queryable
     |> preload([
@@ -60,13 +93,14 @@ defmodule Platform.Updates do
   end
 
   @doc """
-  Query the updates, paginated. Preloads user, media, and media_version.
+  Query the updates, paginated. Preloads user, media, and media_version, unless the `:preload`
+  option is false.
   """
   def query_updates_paginated(query \\ Update, opts \\ []) do
-    applied_options = Keyword.merge([limit: 50], opts)
+    applied_options = Keyword.merge([limit: 50, include_total_count: false], opts)
 
     query
-    |> preload_fields()
+    |> then(fn q -> if Keyword.get(opts, :preload, true), do: preload_fields(q), else: q end)
     |> order_by(desc: :inserted_at)
     # Fallback for null/equal values
     |> order_by(desc: :id)

@@ -111,7 +111,7 @@ defmodule Platform.Notifications do
           )
       end
 
-    Repo.paginate(query, options)
+    Repo.paginate(query, Keyword.merge([include_total_count: false], options))
   end
 
   @doc """

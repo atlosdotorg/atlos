@@ -43,7 +43,9 @@ defmodule PlatformWeb.APIV2Controller do
         pagination_function.(
           sort: "modified_desc",
           after: page,
-          limit: 100
+          limit: 100,
+          # We don't report the total
+          include_total_count: false
         )
 
       json(conn, %{
@@ -74,7 +76,7 @@ defmodule PlatformWeb.APIV2Controller do
           where: incident.project_id == ^project_id,
           order_by: [desc: m.inserted_at]
         ),
-        opts
+        Keyword.put(opts, :preload_media, false)
       )
     end)
   end
@@ -152,8 +154,7 @@ defmodule PlatformWeb.APIV2Controller do
 
         case Material.create_media_audited(conn.assigns.token, media_params) do
           {:ok, media} ->
-            media_with_project =
-              Platform.Repo.preload(media, [:project, :versions])
+            media_with_project = Platform.Repo.preload(media, [:project, :versions])
 
             Auditor.log(
               :media_created,
@@ -300,14 +301,14 @@ defmodule PlatformWeb.APIV2Controller do
 
     search_changeset = Material.MediaSearch.changeset(params)
 
-    {query, pagination_options} =
-      Material.MediaSearch.search_query(base_query, search_changeset)
+    {query, pagination_options} = Material.MediaSearch.search_query(base_query, search_changeset)
 
     pagination_api(conn, params, fn opts ->
       Material.query_media_paginated(
         query,
-        Keyword.merge(pagination_options, opts)
+        pagination_options |> Keyword.merge(opts) |> Keyword.put(:preload_updates, false)
       )
+      |> Map.update!(:entries, &Material.preencode_projects/1)
     end)
   end
 
@@ -347,7 +348,7 @@ defmodule PlatformWeb.APIV2Controller do
 
     media =
       if media_slug do
-        Material.get_full_media_by_slug(media_slug)
+        Material.get_media_by_slug(media_slug)
       else
         nil
       end
@@ -367,7 +368,7 @@ defmodule PlatformWeb.APIV2Controller do
               join: m in assoc(u, :media),
               where: m.project_id == ^project_id,
               order_by: [desc: u.inserted_at],
-              preload: [:user, media: m]
+              preload: [:user]
             )
             |> then(fn q ->
               if media do
@@ -376,7 +377,7 @@ defmodule PlatformWeb.APIV2Controller do
                 q
               end
             end),
-            opts
+            Keyword.put(opts, :preload, false)
           )
         end)
     end

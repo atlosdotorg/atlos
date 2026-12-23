@@ -1,5 +1,6 @@
 defmodule PlatformWeb.MediaLive.GroupedMediaList do
   use PlatformWeb, :live_component
+  import Ecto.Query, only: [limit: 2, order_by: 2]
   alias Platform.Material
 
   def groups(%Platform.Accounts.User{} = _user) do
@@ -12,33 +13,43 @@ defmodule PlatformWeb.MediaLive.GroupedMediaList do
   end
 
   def update(assigns, socket) do
-    socket =
-      socket
-      |> assign(assigns)
+    user = assigns.current_user
+
+    groups =
+      Enum.map(groups(user), fn {label, params} ->
+        combined_params = Map.merge(assigns.params, params)
+        {label, combined_params, list_media_ids(combined_params, user)}
+      end)
+
+    # Load the contents of all groups at once, instead of each group's separately
+    media =
+      groups
+      |> Enum.flat_map(fn {_, _, ids} -> ids end)
+      |> Material.stream_media_by_ids(for_user: user, preload_updates: false)
+      |> Map.new(&{&1.id, &1})
 
     {:ok,
      socket
+     |> assign(assigns)
      |> assign(
        :groups,
-       Enum.map(groups(assigns.current_user), fn {label, params} ->
-         combined_params = Map.merge(assigns.params, params)
-
-         {label, combined_params,
-          search_media(socket, Material.MediaSearch.changeset(combined_params), limit: 4).entries}
+       Enum.map(groups, fn {label, params, ids} ->
+         {label, params, for(id <- ids, item = media[id], do: item)}
        end)
      )}
   end
 
-  defp search_media(socket, c, pagination_opts) do
-    {query, pagination_options} = Material.MediaSearch.search_query(c)
+  defp list_media_ids(params, user) do
+    {query, opts} =
+      params |> Material.MediaSearch.changeset() |> Material.MediaSearch.search_query()
 
     query
-    |> Material.MediaSearch.filter_viewable(socket.assigns.current_user)
-    |> Material.query_media_paginated(
-      Keyword.merge(Keyword.merge(pagination_options, pagination_opts),
-        for_user: socket.assigns.current_user
-      )
-    )
+    |> Material.MediaSearch.filter_viewable(user)
+    # Fallback for equal values
+    |> order_by(desc: :id)
+    |> limit(4)
+    |> Material.query_media_and_project_ids(Keyword.put(opts, :for_user, user))
+    |> Enum.map(&elem(&1, 0))
   end
 
   def render(assigns) do

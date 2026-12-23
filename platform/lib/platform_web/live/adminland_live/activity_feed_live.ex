@@ -24,36 +24,16 @@ defmodule PlatformWeb.AdminlandLive.ActivityFeedLive do
     )
   end
 
-  defp assign_statistics(socket, filter \\ fn _ -> true end) do
-    recent_updates =
-      Updates.list_updates(inserted_after: NaiveDateTime.add(NaiveDateTime.utc_now(), -14, :day))
-      |> Enum.filter(filter)
+  defp assign_statistics(socket) do
+    statistics =
+      Updates.activity_statistics(NaiveDateTime.add(NaiveDateTime.utc_now(), -14, :day))
 
     socket
-    |> assign(
-      :projects,
-      recent_updates
-      |> Enum.map(& &1.media.project)
-      |> Enum.filter(&(not is_nil(&1)))
-      |> Enum.uniq_by(& &1.id)
-    )
-    |> assign(
-      :active_projects_count,
-      recent_updates
-      |> Enum.map(& &1.media.project)
-      |> Enum.filter(&(not is_nil(&1)))
-      |> Enum.uniq_by(& &1.id)
-      |> length()
-    )
-    |> assign(
-      :active_users_count,
-      recent_updates |> Enum.map(& &1.user_id) |> Enum.uniq() |> length()
-    )
-    |> assign(
-      :active_incidents_count,
-      recent_updates |> Enum.map(& &1.media_id) |> Enum.uniq() |> length()
-    )
-    |> assign(:recent_updates_count, length(recent_updates))
+    |> assign(:projects, statistics.projects)
+    |> assign(:active_projects_count, length(statistics.projects))
+    |> assign(:active_users_count, statistics.users)
+    |> assign(:active_incidents_count, statistics.incidents)
+    |> assign(:recent_updates_count, statistics.updates)
   end
 
   defp perform_search(socket, extend \\ [], opts \\ []) do
