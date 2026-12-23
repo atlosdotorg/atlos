@@ -30,6 +30,14 @@ defmodule PlatformWeb.MCP.Tool do
   @callback read_only?() :: boolean()
 
   @doc """
+  MCP annotations that differ from the defaults: `destructiveHint` if the tool
+  replaces existing data rather than only adding to it, and `openWorldHint` if
+  it makes Atlos contact other websites. Both default to false.
+  """
+  @callback hints() :: map()
+  @optional_callbacks hints: 0
+
+  @doc """
   Execute the tool. Returns `{:ok, payload}` where the payload is a
   JSON-encodable term, or `{:error, message}` for a tool-level error that is
   reported to the model (as an MCP tool error, not a protocol error).

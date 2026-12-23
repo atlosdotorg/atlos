@@ -51,7 +51,7 @@ defmodule PlatformWeb.SettingsLive.ConnectedAppsComponent do
               phx-click="revoke"
               phx-value-grant-id={grant.id}
               phx-target={@myself}
-              data-confirm={"Disconnect #{grant.client.client_name}? It will lose access immediately."}
+              data-confirm={"Disconnect #{grant.client.client_name}? It won't be able to use Atlos anymore. Links it already has to files can keep working for up to six hours."}
             >
               Disconnect
             </button>

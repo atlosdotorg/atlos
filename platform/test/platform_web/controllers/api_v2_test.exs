@@ -801,4 +801,58 @@ defmodule PlatformWeb.APIV2Test do
     assert message =~ "read-only mode"
     assert Platform.Material.list_media() == []
   end
+
+  test "creating an incident in read-only mode keeps the project attribute values" do
+    project = project_fixture()
+    attribute = Enum.find(project.attributes, &(&1.name == "Impact"))
+    token = api_token_fixture(%{project_id: project.id, permissions: [:read, :comment, :edit]})
+    Platform.SecurityFixtures.security_mode_fixture(%{mode: :read_only})
+    Memoize.invalidate()
+    on_exit(&Memoize.invalidate/0)
+
+    value = Enum.take(attribute.options, 1)
+
+    {:error, changeset} =
+      Material.create_media_audited(token, %{
+        "attr_description" => "a test incident",
+        "attr_sensitive" => ["Not Sensitive"],
+        "project_id" => project.id,
+        "project_attributes" => %{
+          "0" => %{"id" => attribute.id, "value" => value, "project_id" => project.id}
+        }
+      })
+
+    # The form renders its fields, and what was typed in them, from these
+    values = changeset.changes.project_attributes
+    assert length(values) == length(project.attributes)
+    assert Enum.any?(values, &(Ecto.Changeset.get_field(&1, :value) == value))
+    assert Enum.all?(values, &(&1.errors == []))
+    assert Keyword.keys(changeset.errors) == [:project_id]
+  end
+
+  test "POST /api/v2/incidents/new checks every core attribute" do
+    project = project_fixture()
+    token = api_token_fixture(%{project_id: project.id, permissions: [:read, :comment, :edit]})
+
+    create = fn attributes ->
+      build_conn()
+      |> put_req_header("authorization", "Bearer " <> token.value)
+      |> post(
+        "/api/v2/incidents/new",
+        Map.merge(
+          %{"description" => "a test incident", "sensitive" => ["Not Sensitive"]},
+          attributes
+        )
+      )
+    end
+
+    assert %{"error" => %{"attr_status" => _}} =
+             json_response(create.(%{"status" => "Bogus"}), 401)
+
+    assert %{"error" => %{"attr_time" => _}} = json_response(create.(%{"time" => "late"}), 401)
+    assert Material.list_media() == []
+
+    assert json_response(create.(%{"status" => "In Progress", "time" => "10:30:00"}), 200)
+    assert [%{attr_status: "In Progress", attr_time: ~T[10:30:00]}] = Material.list_media()
+  end
 end

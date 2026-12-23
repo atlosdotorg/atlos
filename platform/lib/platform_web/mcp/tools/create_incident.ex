@@ -1,11 +1,9 @@
 defmodule PlatformWeb.MCP.Tools.CreateIncident do
   @behaviour PlatformWeb.MCP.Tool
 
-  alias Platform.Auditor
   alias Platform.Material
   alias Platform.Material.Attribute
   alias PlatformWeb.APISerialization
-  alias PlatformWeb.MCP.Context
   alias PlatformWeb.MCP.Tools.Helpers
 
   @impl true
@@ -19,8 +17,9 @@ defmodule PlatformWeb.MCP.Tools.CreateIncident do
     "Create a new incident in a project. `description` and `sensitive` are required " <>
       "core attributes. Additional attributes — core or project-defined — can be set via " <>
       "the `attributes` map, keyed by the attribute ids returned by `get_project`. URLs " <>
-      "passed in `urls` are attached as source material and archived. Returns the created " <>
-      "incident, including its slug."
+      "passed in `urls` are attached as source material and archived (and submitted to the " <>
+      "Internet Archive, if the project syncs with it). Returns the created incident, " <>
+      "including its slug."
   end
 
   @impl true
@@ -67,6 +66,9 @@ defmodule PlatformWeb.MCP.Tools.CreateIncident do
   def read_only?, do: false
 
   @impl true
+  def hints, do: %{openWorldHint: true}
+
+  @impl true
   def call(context, args) do
     with {:ok, project} <- Helpers.resolve_project(context, args),
          :ok <- authorize(context, project),
@@ -80,7 +82,7 @@ defmodule PlatformWeb.MCP.Tools.CreateIncident do
       end)
       |> Map.merge(%{"project_id" => project.id, "urls" => Jason.encode!(urls)})
       |> put_location(args["geolocation"])
-      |> then(&create(context, &1))
+      |> then(&create(context, &1, for({_id, attribute, _value} <- attributes, do: attribute)))
     end
   end
 
@@ -109,7 +111,12 @@ defmodule PlatformWeb.MCP.Tools.CreateIncident do
         {id, Attribute.get_attribute(id, project: project), value}
       end)
 
-    case for {id, nil, _value} <- attributes, do: id do
+    unknown =
+      for {id, attribute, _value} <- attributes,
+          is_nil(attribute) or attribute.deprecated == true,
+          do: id
+
+    case unknown do
       [] ->
         {:ok, attributes}
 
@@ -152,15 +159,12 @@ defmodule PlatformWeb.MCP.Tools.CreateIncident do
   defp put_location(params, nil), do: params
   defp put_location(params, location), do: Map.put(params, "location", location)
 
-  defp create(context, params) do
-    case Material.create_media_audited(context.actor, params) do
+  defp create(context, params, attributes) do
+    case Material.create_media_audited(context.actor, params, attributes: attributes) do
       {:ok, media} ->
         media = Platform.Repo.preload(media, [:project, :versions])
 
-        Auditor.log(
-          :media_created,
-          Map.merge(%{media_slug: media.slug, via: "mcp"}, Context.audit_metadata(context))
-        )
+        Helpers.audit(context, :media_created, %{media_slug: media.slug})
 
         {:ok, %{incident: APISerialization.incident_summary(media)}}
 

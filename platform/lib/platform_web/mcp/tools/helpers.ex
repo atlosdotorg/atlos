@@ -294,10 +294,31 @@ defmodule PlatformWeb.MCP.Tools.Helpers do
   returning to the model.
   """
   def changeset_errors(changeset) do
-    Ecto.Changeset.traverse_errors(changeset, fn {msg, opts} ->
-      Enum.reduce(opts, msg, fn {key, value}, acc ->
-        String.replace(acc, "%{#{key}}", to_string(value))
-      end)
+    Ecto.Changeset.traverse_errors(changeset, fn
+      {"is invalid", [type: {:array, type}, validation: :cast]} ->
+        "must be an array of #{type}s"
+
+      # Not every option can be made a string, so only use those in the message
+      {msg, opts} ->
+        Regex.replace(~r/%{(\w+)}/, msg, fn placeholder, name ->
+          case Enum.find(opts, fn {key, _} -> to_string(key) == name end) do
+            {_, value} -> to_string(value)
+            nil -> placeholder
+          end
+        end)
     end)
+  end
+
+  @doc """
+  Record a change in the audit log, along with who made it.
+  """
+  def audit(%Context{} = context, event, metadata) do
+    user = if is_struct(context.actor, User), do: context.actor
+
+    Platform.Auditor.log(
+      event,
+      metadata |> Map.put(:via, "mcp") |> Map.merge(Context.audit_metadata(context)),
+      %{assigns: %{current_user: user, remote_ip: context.remote_ip}}
+    )
   end
 end

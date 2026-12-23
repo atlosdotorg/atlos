@@ -67,18 +67,27 @@ defmodule PlatformWeb.MCP.Server do
   def describe_tool(tool) do
     # Clients use these annotations to group and gate tools in their UI, such as
     # by asking people to approve only the tools that aren't read-only.
+    hints =
+      if Code.ensure_loaded?(tool) and function_exported?(tool, :hints, 0),
+        do: tool.hints(),
+        else: %{}
+
     %{
       name: tool.name(),
       title: tool.title(),
       description: tool.description(),
       inputSchema: tool.input_schema(),
-      annotations: %{
-        title: tool.title(),
-        readOnlyHint: tool.read_only?(),
-        destructiveHint: false,
-        idempotentHint: tool.read_only?(),
-        openWorldHint: false
-      }
+      annotations:
+        Map.merge(
+          %{
+            title: tool.title(),
+            readOnlyHint: tool.read_only?(),
+            destructiveHint: false,
+            idempotentHint: tool.read_only?(),
+            openWorldHint: false
+          },
+          hints
+        )
     }
   end
 
@@ -88,12 +97,62 @@ defmodule PlatformWeb.MCP.Server do
         {:unknown_tool, name}
 
       tool ->
-        case tool.call(context, arguments || %{}) do
-          {:ok, payload} -> {:ok, payload}
+        arguments = arguments || %{}
+
+        with :ok <- check_arguments(tool.input_schema(), arguments),
+             {:ok, payload} <- tool.call(context, arguments) do
+          {:ok, payload}
+        else
           {:error, message} -> {:tool_error, message}
         end
     end
   end
 
   def call_tool(%Context{}, name, _arguments), do: {:unknown_tool, inspect(name)}
+
+  # Check the names and types of arguments against the tool's schema. Otherwise,
+  # a misspelled filter would be ignored and quietly widen the search. An
+  # explicit null counts as leaving the argument out. Tools check the rest.
+  defp check_arguments(%{"properties" => properties}, arguments) when is_map(arguments) do
+    unknown = Map.keys(arguments) -- Map.keys(properties)
+
+    mistyped =
+      for {name, value} <- arguments,
+          type = type_description(properties[name]),
+          not is_nil(value) and not has_type?(value, properties[name]),
+          do: "#{name} must be #{type}"
+
+    cond do
+      unknown != [] ->
+        {:error,
+         "unknown arguments: #{Enum.join(unknown, ", ")}; this tool accepts: " <>
+           Enum.join(Map.keys(properties), ", ")}
+
+      mistyped != [] ->
+        {:error, Enum.join(mistyped, "; ")}
+
+      true ->
+        :ok
+    end
+  end
+
+  defp check_arguments(_schema, _arguments), do: {:error, "arguments must be an object"}
+
+  defp type_description(%{"type" => "array", "items" => %{"type" => type}}),
+    do: "an array of #{type}s"
+
+  defp type_description(%{"type" => type}) when type in ["integer", "object", "array"],
+    do: "an #{type}"
+
+  defp type_description(%{"type" => type}), do: "a #{type}"
+  defp type_description(_), do: nil
+
+  defp has_type?(value, %{"type" => "array"} = schema),
+    do: is_list(value) and Enum.all?(value, &has_type?(&1, schema["items"] || %{}))
+
+  defp has_type?(value, %{"type" => "string"}), do: is_binary(value)
+  defp has_type?(value, %{"type" => "boolean"}), do: is_boolean(value)
+  defp has_type?(value, %{"type" => "integer"}), do: is_integer(value)
+  defp has_type?(value, %{"type" => "object"}), do: is_map(value)
+  defp has_type?(_value, _schema), do: true
 end
