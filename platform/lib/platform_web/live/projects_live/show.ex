@@ -1,14 +1,17 @@
 defmodule PlatformWeb.ProjectsLive.Show do
   use PlatformWeb, :live_view
 
+  import PlatformWeb.ExportHelpers
+
   alias PlatformWeb.Errors.NotFound
+  alias Platform.Exports
   alias Platform.Material.MediaSearch
   alias Platform.Projects
   alias Platform.Material
   alias Platform.Permissions
 
   def mount(_params, _session, socket) do
-    {:ok, socket}
+    {:ok, subscribe_to_exports(socket)}
   end
 
   def handle_params(%{"id" => id}, _uri, socket) do
@@ -45,6 +48,7 @@ defmodule PlatformWeb.ProjectsLive.Show do
      |> assign(:project, project)
      |> assign(:active_project, project)
      |> assign(:membership, membership)
+     |> assign_exports()
      |> assign(
        :map_points,
        # The map needs JavaScript, so we don't load the incidents until we're connected
@@ -65,8 +69,28 @@ defmodule PlatformWeb.ProjectsLive.Show do
      )}
   end
 
+  defp assign_exports(socket) do
+    exports =
+      if socket.assigns.live_action == :edit,
+        do: Exports.list_recent_exports(socket.assigns.current_user, socket.assigns.project.id),
+        else: []
+
+    assign(socket, :exports, exports)
+  end
+
+  def handle_event("request_export", %{"type" => type}, socket) do
+    type = if type == "full", do: :full, else: :csv
+    params = %{"project_id" => socket.assigns.project.id}
+
+    {:noreply, socket |> request_export(type, params) |> assign_exports()}
+  end
+
   def handle_info({:project_saved, project}, socket) do
     {:noreply, socket |> put_flash(:info, "Changes saved.") |> assign(:project, project)}
+  end
+
+  def handle_info({:export_updated, export}, socket) do
+    {:noreply, socket |> handle_export_update(export) |> assign_exports()}
   end
 
   def render(assigns) do
@@ -298,6 +322,7 @@ defmodule PlatformWeb.ProjectsLive.Show do
             id="export"
             current_user={@current_user}
             project={@project}
+            exports={@exports}
           />
         <% end %>
         <%= if @live_action == :access and feature_available?(:project_access_controls) do %>

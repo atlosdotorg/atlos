@@ -63,6 +63,8 @@ We think Atlos is a great tool for collaboration at scale, but it's not the best
 - **CSV export—** Anyone on Atlos can export the results of any search to a CSV.
 - **Full project export—** Project owners and managers can export all project data, including media, changelogs of each incidents, and more. 
 
+Atlos prepares exports in the background. If you stay on the page, the download starts automatically once your export is ready. If you leave, you'll receive a notification with a link to download it, as well as an email if the export took longer than a minute. Exports are available for 24 hours, after which they're deleted. The **Export** section of a project's **Manage** page shows the progress of your recent exports.
+
 ### Export data to a CSV
 To export all of a project’s data:
 1. Navigate to **Projects** page.
