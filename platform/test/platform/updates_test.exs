@@ -5,6 +5,7 @@ defmodule Platform.UpdatesTest do
   alias Platform.Updates
   alias Platform.Permissions
   alias Platform.Projects
+  alias Platform.Repo
 
   import Platform.MaterialFixtures
   import Platform.AccountsFixtures
@@ -56,6 +57,66 @@ defmodule Platform.UpdatesTest do
       assert comments.([]) == ["by editor", "by owner"]
       assert comments.(restrict_to_user: owner) == ["by owner"]
       assert comments.(restrict_to_user: editor) == ["by editor"]
+    end
+
+    test "an incident with several unread notifications appears once in the recently updated feed" do
+      user = user_fixture()
+      project = project_fixture(%{}, owner: user)
+      [older, newer] = for _ <- 1..2, do: media_fixture(%{project_id: project.id})
+
+      for {media, at} <- [{older, ~N[2024-01-01 00:00:00]}, {newer, ~N[2024-01-02 00:00:00]}],
+          i <- 1..3 do
+        {:ok, update} =
+          Updates.change_from_comment(media, user, %{"explanation" => "comment #{i}"})
+          |> Updates.create_update_from_changeset()
+
+        update |> Ecto.Changeset.change(inserted_at: at) |> Repo.update!()
+
+        Repo.insert!(%Platform.Notifications.Notification{
+          user_id: user.id,
+          media_id: media.id,
+          update_id: update.id,
+          type: :update
+        })
+      end
+
+      feed = Material.get_recently_updated_media_paginated(for_user: user, limit: 2)
+
+      assert Enum.map(feed, & &1.id) == [newer.id, older.id]
+      assert Enum.all?(feed, & &1.has_unread_notification)
+    end
+
+    test "updates link to their media without duplicating its other associations" do
+      user = user_fixture()
+      media = media_fixture(%{project_id: project_fixture(%{}, owner: user).id})
+
+      comment = fn i ->
+        {:ok, _} =
+          Updates.change_from_comment(media, user, %{"explanation" => "comment #{i}"})
+          |> Updates.create_update_from_changeset()
+      end
+
+      # The size once copied to another process, which duplicates shared terms
+      copied_size = fn -> media.id |> Material.get_media!() |> :erts_debug.flat_size() end
+
+      Enum.each(1..20, comment)
+      size_20 = copied_size.()
+      Enum.each(21..40, comment)
+      size_40 = copied_size.()
+
+      # Linear growth at most doubles the size; quadratic growth would nearly quadruple it.
+      assert size_40 < 2.2 * size_20
+
+      loaded = Material.get_media!(media.id)
+      assert length(loaded.updates) == 40
+
+      for update <- loaded.updates do
+        assert update.media.id == media.id
+        assert update.media.project.id == loaded.project.id
+        refute Ecto.assoc_loaded?(update.media.updates)
+        refute Ecto.assoc_loaded?(update.media.versions)
+        assert Permissions.can_view_update?(user, update)
+      end
     end
 
     test "change_update_visibility/2 changes visibility" do
