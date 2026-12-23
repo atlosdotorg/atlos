@@ -1119,7 +1119,7 @@ defmodule Platform.Material do
   @doc """
   Get a signed URL for the media version. Type can be :original or :thumb (defaults to :original).
   """
-  defmemo media_version_location(version, media, type \\ :original), expires_in: 60 * 1000 do
+  def media_version_location(version, media, type \\ :original) do
     cond do
       is_nil(version.file_location) ->
         nil
@@ -1472,12 +1472,12 @@ defmodule Platform.Material do
   Get the unique values of the given attribute across *all* media. Will hit the database.
   """
   def get_values_of_attribute(%Attribute{type: :multi_select} = attribute, opts \\ []) do
-    projects = Keyword.get(opts, :projects)
+    project_ids = Keyword.get(opts, :project_ids)
 
     Media
     |> then(fn query ->
-      if projects do
-        from(m in query, where: m.project_id in ^Enum.map(projects, & &1.id))
+      if project_ids do
+        from(m in query, where: m.project_id in ^project_ids)
       else
         query
       end
@@ -1490,16 +1490,26 @@ defmodule Platform.Material do
   @doc """
   Get the unique values of the given attribute across *all* media. May hit the database, but cached for 5 minutes.
   """
-  defmemo get_values_of_attribute_cached(%Attribute{type: :multi_select} = attribute, opts \\ []),
-    expires_in: 300 * 1000 do
-    get_values_of_attribute(attribute, opts)
+  def get_values_of_attribute_cached(%Attribute{type: :multi_select} = attribute, opts \\ []) do
+    project_ids =
+      case Keyword.get(opts, :projects) do
+        nil -> nil
+        projects -> projects |> Enum.map(& &1.id) |> Enum.sort()
+      end
+
+    _get_values_of_attribute_cached(attribute, project_ids)
+  end
+
+  # Keyed on project IDs, rather than on projects with all of their attributes and members.
+  defmemo _get_values_of_attribute_cached(attribute, project_ids), expires_in: 300 * 1000 do
+    get_values_of_attribute(attribute, project_ids: project_ids)
   end
 
   @doc """
   Invalidate the value cache for the given attribute.
   """
   def invalidate_attribute_values_cache() do
-    Memoize.invalidate(__MODULE__, :get_values_of_attribute_cached)
+    Memoize.invalidate(__MODULE__, :_get_values_of_attribute_cached)
   end
 
   @doc """

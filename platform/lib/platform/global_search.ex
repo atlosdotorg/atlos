@@ -21,10 +21,16 @@ defmodule Platform.GlobalSearch do
   @doc """
   Search all of Atlos for a given query string for the user.
   """
-  defmemo perform_search(query, %User{} = user) when is_binary(query), expires_in: 10000 do
+  def perform_search(query, %User{} = user) when is_binary(query) do
     # Without any letters or digits there is nothing to search for, so treat it as a blank search.
     query = if String.match?(query, ~r/[\p{L}\p{N}]/u), do: query, else: ""
 
+    _perform_search(query, user.id)
+  end
+
+  # Keyed on the user ID because the user struct changes on almost every page view.
+  defmemo _perform_search(query, user_id), expires_in: 10000 do
+    user = Platform.Accounts.get_user!(user_id)
     query_lower_raw = String.trim(query) |> String.downcase()
 
     query_cleaned =
