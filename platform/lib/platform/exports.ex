@@ -19,6 +19,7 @@ defmodule Platform.Exports do
   alias Platform.Projects
   alias Platform.Projects.ProjectMembership
   alias Platform.Repo
+  alias Platform.Utils
   alias PlatformWeb.Router.Helpers, as: Routes
 
   require Logger
@@ -355,12 +356,12 @@ defmodule Platform.Exports do
   end
 
   defp fail(export) do
-    with {:ok, %Export{user_id: user_id}} when user_id != nil <-
+    with {:ok, %Export{user_id: user_id} = export} when user_id != nil <-
            save(export, %{status: :failed, params: %{}}),
          %User{} = user <- Repo.get(User, user_id) do
       Notifications.send_message_notification_to_user(
         user,
-        "We couldn't prepare your export. Please try again, or contact us if this keeps happening."
+        "We couldn't prepare your export#{of_project(export, &Utils.escape_markdown_string/1)}. Please try again, or contact us if this keeps happening."
       )
     end
 
@@ -376,17 +377,25 @@ defmodule Platform.Exports do
 
     Notifications.send_message_notification_to_user(
       user,
-      "Your [#{name}](#{path}) is ready. Please download it in the next #{@hours_available} hours, after which it will be deleted."
+      "Your [#{name}](#{path})#{of_project(export, &Utils.escape_markdown_string/1)} is ready. Please download it in the next #{@hours_available} hours, after which it will be deleted."
     )
 
     if DateTime.diff(export.completed_at, export.inserted_at) > @email_after_seconds do
       Mailer.construct_and_send(user.email, "Your Atlos export is ready", """
-      Your Atlos #{name} is ready. You can download it here:
+      Your Atlos #{name}#{of_project(export)} is ready. You can download it here:
 
       #{url}
 
       Please download it in the next #{@hours_available} hours, after which it will be deleted.
       """)
+    end
+  end
+
+  # So that people can tell their exports apart. Exports of incidents from several projects don't have one.
+  defp of_project(export, format \\ & &1) do
+    case export.project_id && Projects.get_project(export.project_id) do
+      nil -> ""
+      project -> " of #{format.(project.name)}"
     end
   end
 

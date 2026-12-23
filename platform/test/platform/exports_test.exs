@@ -201,7 +201,7 @@ defmodule Platform.ExportsTest do
       assert slug == media.slug
 
       assert [notification] = notifications(user)
-      assert notification =~ "Your [export](/exports/#{export.id}) is ready"
+      assert notification =~ "Your [export](/exports/#{export.id}) of #{project.name} is ready"
       # They're probably still waiting for it
       assert_no_email_sent()
 
@@ -445,7 +445,8 @@ defmodule Platform.ExportsTest do
 
       assert %{status: :failed, attempts: 5, params: params} = reload(export)
       assert params == %{}
-      assert ["We couldn't prepare your export." <> _] = notifications(user)
+      assert [notification] = notifications(user)
+      assert notification =~ "We couldn't prepare your export of #{project.name}. Please"
 
       assert :ok = run(export)
       assert [_] = notifications(user)
@@ -471,6 +472,22 @@ defmodule Platform.ExportsTest do
     end
   end
 
+  test "shows the project's name as it is in notifications", %{user: user, project: project} do
+    {:ok, project} = Projects.update_project(project, %{name: "*Kyiv* [2_0_2](/x)"})
+    export = prepare!(user, :full, %{"project_id" => project.id})
+
+    assert [notification] = notifications(user)
+    html = notification |> Platform.Utils.render_markdown() |> Floki.parse_fragment!()
+    assert Floki.text(html) =~ "Your full project export of *Kyiv* [2_0_2](/x) is ready."
+    assert Floki.attribute(html, "a", "href") == ["/exports/#{export.id}"]
+  end
+
+  test "doesn't name a project if the export isn't of a single one", %{user: user} do
+    export = prepare!(user, :csv, %{})
+    assert [notification] = notifications(user)
+    assert notification =~ "Your [export](/exports/#{export.id}) is ready."
+  end
+
   test "sends an email if it took a while", %{user: user, project: project} do
     export = request!(user, :full, %{"project_id" => project.id})
     set!(export, inserted_at: DateTime.add(export.inserted_at, -120))
@@ -481,7 +498,7 @@ defmodule Platform.ExportsTest do
     assert email.subject == "Your Atlos export is ready"
     assert [{_, address}] = email.to
     assert address == user.email
-    assert email.text_body =~ "Your Atlos full project export is ready"
+    assert email.text_body =~ "Your Atlos full project export of #{project.name} is ready"
     assert email.text_body =~ "http://localhost:4002/exports/#{export.id}\n"
     assert email.text_body =~ "24 hours"
     # It would allow anyone to download the file
