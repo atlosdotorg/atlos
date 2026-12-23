@@ -284,18 +284,9 @@ defmodule PlatformWeb.MediaLive.Index do
      |> apply_bulk_action(
        selection,
        fn media ->
-         if (media.attr_tags || []) |> Enum.member?(tag) do
-           :ok
-         else
-           case Platform.Material.update_media_attribute_audited(
-                  media,
-                  Platform.Material.Attribute.get_attribute(:tags),
-                  current_user,
-                  %{"attr_tags" => (media.attr_tags || []) ++ [tag]}
-                ) do
-             {:ok, _} -> :ok
-             _ -> :error
-           end
+         case Material.add_tag_audited(media, tag, current_user) do
+           {:ok, _} -> :ok
+           {:error, _} -> :error
          end
        end,
        "Applying the tag #{tag}...",
