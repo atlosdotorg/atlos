@@ -97,7 +97,7 @@ defmodule Platform.Permissions do
 
   # Not memoized: memoizing on the full %Media{} struct (with preloaded updates, versions, and
   # project attributes) made every call deep-normalize and copy a huge key into ETS. Everything
-  # this function depends on is already cached by key (security state, get_project/1).
+  # this function depends on is already cached by key (security state, is_project_active?/1).
   def _is_media_editable?(%Media{project_id: nil}), do: true
 
   def _is_media_editable?(%Media{} = media) do
@@ -105,7 +105,7 @@ defmodule Platform.Permissions do
 
     with :normal <- Platform.Security.get_security_mode_state(),
          false <- media.deleted,
-         true <- Projects.get_project(media.project_id).active do
+         true <- Projects.is_project_active?(media.project_id) do
       true
     else
       _ -> false
@@ -178,7 +178,7 @@ defmodule Platform.Permissions do
 
   def can_delete_media?(%User{} = user, %Media{} = media) do
     # This is a soft delete
-    Projects.get_project(media.project_id).active and
+    Projects.is_project_active?(media.project_id) and
       case Projects.get_project_membership_by_user_and_project_id(user, media.project_id) do
         %Projects.ProjectMembership{role: :owner} -> true
         %Projects.ProjectMembership{role: :manager} -> true
@@ -267,7 +267,7 @@ defmodule Platform.Permissions do
   """
   def filter_to_viewable_media(media_list, %User{} = user) when is_list(media_list) do
     user_memberships =
-      Projects.get_users_project_memberships(user)
+      Projects.get_users_project_memberships_without_attributes(user)
       |> Enum.into(%{}, fn membership -> {membership.project_id, membership} end)
 
     media_list |> Enum.filter(&can_view_media?(user, &1, user_memberships[&1.project_id]))
@@ -453,7 +453,7 @@ defmodule Platform.Permissions do
 
   def filter_to_viewable_updates(update_list, %User{} = user) when is_list(update_list) do
     user_memberships =
-      Projects.get_users_project_memberships(user)
+      Projects.get_users_project_memberships_without_attributes(user)
       |> Enum.into(%{}, fn membership -> {membership.project_id, membership} end)
 
     updates_with_media = Platform.Repo.preload(update_list, :media)

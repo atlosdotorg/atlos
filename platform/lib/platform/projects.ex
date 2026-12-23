@@ -31,8 +31,12 @@ defmodule Platform.Projects do
     |> preload(memberships: [:user])
   end
 
+  @doc """
+  Returns the projects that the user is a member of, without their attributes: there can be a lot of
+  them, and lists of projects don't need them.
+  """
   def list_projects_for_user(%Accounts.User{} = user) do
-    get_users_project_memberships(user)
+    get_users_project_memberships_without_attributes(user)
     |> Enum.sort_by(
       &if(user.active_project_membership_id == &1.id,
         do: NaiveDateTime.local_now(),
@@ -45,10 +49,10 @@ defmodule Platform.Projects do
 
   @doc """
   Returns active projects where the viewer is both 1) added and 2) is more than
-  a viewer.
+  a viewer. Like `list_projects_for_user/1`, doesn't include their attributes.
   """
   def list_editable_projects_for_user(%Accounts.User{} = user) do
-    get_users_project_memberships(user)
+    get_users_project_memberships_without_attributes(user)
     |> Enum.filter(fn pm -> pm.role != :viewer end)
     |> Enum.sort_by(
       &if(user.active_project_membership_id == &1.id,
@@ -94,6 +98,14 @@ defmodule Platform.Projects do
 
   defmemo get_project(id), expires_in: 5000 do
     Repo.get(Project |> preload_project_associations(), id)
+  end
+
+  @doc """
+  Whether the given project is active. Permission checks call this for every attribute, so unlike
+  `get_project/1`, it doesn't load (or copy out of the cache) the project's attributes.
+  """
+  defmemo is_project_active?(id), expires_in: 5000 do
+    Repo.one!(from(p in Project, where: p.id == ^id, select: p.active))
   end
 
   @doc """
@@ -316,9 +328,8 @@ defmodule Platform.Projects do
   def get_project_membership_by_user_and_project_id(_, ""), do: nil
 
   def get_project_membership_by_user_and_project_id(%Accounts.User{} = user, project_id) do
-    # Permission checks call this per row/cell. Each Memoize (ETS) hit copies the membership, with
-    # its preloaded project (including every attribute definition), into the caller's heap, so we
-    # keep a short-lived process-local copy in front of it.
+    # Permission checks call this per row/cell. Each Memoize (ETS) hit copies the membership into the
+    # caller's heap, so we keep a short-lived process-local copy in front of it.
     key = {__MODULE__, :membership, user.id, project_id}
     now = System.monotonic_time(:millisecond)
 
@@ -353,12 +364,10 @@ defmodule Platform.Projects do
     end
   end
 
+  # Doesn't preload the projects, since permission checks don't need them, and loading the attributes
+  # of all of a user's projects is slow.
   defmemo get_project_memberships_by_user_id(user_id), expires_in: 5000 do
-    Repo.all(
-      ProjectMembership
-      |> preload_project_memberships()
-      |> Ecto.Query.where(user_id: ^user_id)
-    )
+    Repo.all(ProjectMembership |> where(user_id: ^user_id) |> preload(:user))
   end
 
   @doc """
@@ -384,6 +393,24 @@ defmodule Platform.Projects do
     Repo.all(
       from(pm in (ProjectMembership |> preload_project_memberships()),
         where: pm.user_id == ^user_id
+      )
+    )
+  end
+
+  @doc """
+  Like `get_users_project_memberships/1`, but the projects don't include their attributes.
+  """
+  def get_users_project_memberships_without_attributes(%Accounts.User{} = user),
+    do: _get_users_project_memberships_without_attributes(user.id)
+
+  defmemo _get_users_project_memberships_without_attributes(user_id), expires_in: 1000 do
+    projects =
+      from(p in Project, select: struct(p, ^(Project.__schema__(:query_fields) -- [:attributes])))
+
+    Repo.all(
+      from(pm in ProjectMembership,
+        where: pm.user_id == ^user_id,
+        preload: [:user, project: ^projects]
       )
     )
   end
@@ -421,8 +448,9 @@ defmodule Platform.Projects do
     exclude_roles = Keyword.get(opts, :exclude_roles, [])
 
     Repo.all(
-      from(pm in (ProjectMembership |> preload_project_memberships()),
-        where: pm.project_id == ^project.id and pm.role not in ^exclude_roles
+      from(pm in ProjectMembership,
+        where: pm.project_id == ^project.id and pm.role not in ^exclude_roles,
+        preload: :user
       )
     )
     |> Enum.map(fn pm -> pm.user end)
