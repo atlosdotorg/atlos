@@ -97,6 +97,14 @@ defmodule Platform.Projects do
   end
 
   @doc """
+  Whether the given project is active. Permission checks call this for every attribute, so unlike
+  `get_project/1`, it doesn't load (or copy out of the cache) the project's attributes.
+  """
+  defmemo is_project_active?(id), expires_in: 5000 do
+    Repo.one!(from(p in Project, where: p.id == ^id, select: p.active))
+  end
+
+  @doc """
   Creates a project. If the user is not nil, it will add the user as an owner of the project.
 
   ## Examples
@@ -316,9 +324,8 @@ defmodule Platform.Projects do
   def get_project_membership_by_user_and_project_id(_, ""), do: nil
 
   def get_project_membership_by_user_and_project_id(%Accounts.User{} = user, project_id) do
-    # Permission checks call this per row/cell. Each Memoize (ETS) hit copies the membership, with
-    # its preloaded project (including every attribute definition), into the caller's heap, so we
-    # keep a short-lived process-local copy in front of it.
+    # Permission checks call this per row/cell. Each Memoize (ETS) hit copies the membership into the
+    # caller's heap, so we keep a short-lived process-local copy in front of it.
     key = {__MODULE__, :membership, user.id, project_id}
     now = System.monotonic_time(:millisecond)
 
@@ -353,12 +360,10 @@ defmodule Platform.Projects do
     end
   end
 
+  # Doesn't preload the projects, since permission checks don't need them, and loading the attributes
+  # of all of a user's projects is slow.
   defmemo get_project_memberships_by_user_id(user_id), expires_in: 5000 do
-    Repo.all(
-      ProjectMembership
-      |> preload_project_memberships()
-      |> Ecto.Query.where(user_id: ^user_id)
-    )
+    Repo.all(ProjectMembership |> where(user_id: ^user_id) |> preload(:user))
   end
 
   @doc """
