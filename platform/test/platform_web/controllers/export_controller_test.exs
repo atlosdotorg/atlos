@@ -5,6 +5,7 @@ defmodule PlatformWeb.ExportControllerTest do
   import Platform.MaterialFixtures
   import Platform.ProjectsFixtures
 
+  alias Platform.Exports
   alias Platform.Material
   alias Platform.Projects
   alias Platform.Updates
@@ -36,15 +37,22 @@ defmodule PlatformWeb.ExportControllerTest do
     |> Platform.Repo.update!()
   end
 
-  defp export_csv(conn, params \\ %{}) do
-    conn = post(conn, "/export/incidents", params)
+  # Exports are prepared immediately in tests
+  defp export(conn, user, type, params) do
+    {:ok, export} = Exports.request_export(user, type, params)
+    contents = conn |> get("/exports/#{export.id}") |> response(200)
+    :ok = export.id |> Exports.get_export() |> Map.get(:file_key) |> Exports.Storage.delete()
 
-    [header | rows] = [response(conn, 200)] |> CSV.decode!() |> Enum.to_list()
+    contents
+  end
+
+  defp export_csv(conn, user, params \\ %{}) do
+    [header | rows] = [export(conn, user, :csv, params)] |> CSV.decode!() |> Enum.to_list()
 
     {header, Enum.map(rows, &Map.new(Enum.zip(header, &1)))}
   end
 
-  describe "POST /export/incidents" do
+  describe "spreadsheets" do
     test "exports the incidents of several projects, in order", %{conn: conn, user: user} do
       first = project_fixture(%{name: "First"}, owner: user)
       second = project_fixture(%{name: "Second"}, owner: user)
@@ -72,7 +80,7 @@ defmodule PlatformWeb.ExportControllerTest do
       version_fixture(old, "https://example.com/hidden", %{visibility: :hidden})
       version_fixture(old, "https://example.com/2")
 
-      {header, rows} = export_csv(conn)
+      {header, rows} = export_csv(conn, user)
 
       assert Enum.map(rows, & &1["slug"]) == [new.slug, old.slug]
       assert [%{"description" => "'=the new, \"quoted\" oné", "tags" => "a, b"}, old_row] = rows
@@ -107,12 +115,12 @@ defmodule PlatformWeb.ExportControllerTest do
 
       Platform.Repo.insert_all(Material.Media, entries)
 
-      {_header, rows} = export_csv(conn, %{"project_id" => project.id})
+      {_header, rows} = export_csv(conn, user, %{"project_id" => project.id})
       assert Enum.map(rows, & &1["slug"]) == Enum.map(1..120, &"BATCH-#{&1}")
     end
 
-    test "is empty if nothing matches", %{conn: conn} do
-      assert conn |> post("/export/incidents", %{"query" => "nothing"}) |> response(200) == ""
+    test "is empty if nothing matches", %{conn: conn, user: user} do
+      assert export(conn, user, :csv, %{"query" => "nothing"}) == ""
     end
 
     test "doesn't reveal assignees to data-only viewers" do
@@ -133,19 +141,20 @@ defmodule PlatformWeb.ExportControllerTest do
 
       Platform.Repo.insert!(%Material.MediaAssignment{media_id: media.id, user_id: editor.id})
 
-      assert {_, [%{"assignments" => ""}]} = build_conn() |> log_in_user(viewer) |> export_csv()
+      assert {_, [%{"assignments" => ""}]} =
+               build_conn() |> log_in_user(viewer) |> export_csv(viewer)
 
       assert {_, [%{"assignments" => assignees}]} =
-               build_conn() |> log_in_user(editor) |> export_csv()
+               build_conn() |> log_in_user(editor) |> export_csv(editor)
 
       assert assignees == editor.username
     end
   end
 
-  describe "POST /export/full" do
-    defp full_export_files(conn, project) do
-      conn = post(conn, "/export/full", %{"project_id" => project.id})
-      {:ok, files} = conn |> response(200) |> :zip.unzip([:memory])
+  describe "full exports" do
+    defp full_export_files(conn, user, project) do
+      {:ok, files} =
+        conn |> export(user, :full, %{"project_id" => project.id}) |> :zip.unzip([:memory])
 
       Map.new(files, fn {name, contents} ->
         [_root, name] = name |> to_string() |> String.split("/", parts: 2)
@@ -170,7 +179,7 @@ defmodule PlatformWeb.ExportControllerTest do
         |> Updates.change_from_comment(user, %{"explanation" => "a comment"})
         |> Updates.create_update_from_changeset()
 
-      files = full_export_files(conn, project)
+      files = full_export_files(conn, user, project)
       name = Material.Media.slug_to_display(Material.get_media!(media.id))
       other_name = Material.Media.slug_to_display(Material.get_media!(other.id))
 
@@ -199,12 +208,87 @@ defmodule PlatformWeb.ExportControllerTest do
       assert files["#{other_name}/updates.json"] == "[]"
     end
 
-    test "is only available to managers and owners", %{conn: conn, user: user} do
+    test "is only available to managers and owners", %{user: user} do
       media = media_fixture(%{}, for_user: user)
 
-      assert_error_sent 401, fn ->
-        post(conn, "/export/full", %{"project_id" => media.project_id})
+      assert {:error, :unauthorized} =
+               Exports.request_export(user, :full, %{"project_id" => media.project_id})
+    end
+  end
+
+  describe "GET /exports/:id" do
+    setup %{user: user} do
+      project = project_fixture(%{code: "ABC1"}, owner: user)
+      media_fixture(%{project_id: project.id})
+      {:ok, export} = Exports.request_export(user, :csv, %{"project_id" => project.id})
+      export = Exports.get_export(export.id)
+      on_exit(fn -> Exports.Storage.delete(export.file_key) end)
+
+      %{project: project, export: export}
+    end
+
+    test "downloads the file with a readable name", %{conn: conn, export: export} do
+      conn = get(conn, "/exports/#{export.id}")
+
+      assert get_resp_header(conn, "content-disposition") == [
+               ~s(attachment; filename="atlos-export-ABC1-#{Date.utc_today()}.csv")
+             ]
+    end
+
+    test "logs downloads", %{conn: conn, user: user, project: project, export: export} do
+      level = Logger.level()
+      Logger.configure(level: :notice)
+      on_exit(fn -> Logger.configure(level: level) end)
+
+      log =
+        ExUnit.CaptureLog.capture_log([level: :notice], fn ->
+          get(conn, "/exports/#{export.id}")
+        end)
+
+      assert log =~ "[auditor] export_downloaded"
+
+      for part <- [export.id, project.id, ~s("type":"csv"), user.username],
+          do: assert(log =~ part)
+    end
+
+    test "is only available to whoever requested it", %{export: export, project: project} do
+      other = user_fixture()
+
+      project_membership_fixture(%{
+        project_id: project.id,
+        username: other.username,
+        role: :manager
+      })
+
+      conn = log_in_user(build_conn(), other)
+      assert_error_sent 404, fn -> get(conn, "/exports/#{export.id}") end
+      assert_error_sent 404, fn -> get(conn, "/exports/#{Ecto.UUID.generate()}") end
+      assert_error_sent 404, fn -> get(conn, "/exports/nonsense") end
+    end
+
+    test "requires logging in", %{export: export} do
+      assert build_conn() |> get("/exports/#{export.id}") |> redirected_to() =~ "/users/log_in"
+    end
+
+    test "is blocked if the user's access changed, or it expired", context do
+      %{conn: conn, user: user, project: project, export: export} = context
+      membership = Projects.get_project_membership_by_user_and_project(user, project)
+
+      for change <- [
+            fn -> Ecto.Changeset.change(membership, role: :viewer) |> Platform.Repo.update!() end,
+            fn -> Platform.Repo.delete!(membership) end,
+            fn -> Ecto.Changeset.change(export, status: :expired) |> Platform.Repo.update!() end
+          ] do
+        Platform.Repo.transaction(fn ->
+          change.()
+          conn = get(conn, "/exports/#{export.id}")
+          assert redirected_to(conn) == "/home"
+          assert Phoenix.Flash.get(conn.assigns.flash, :error) =~ "no longer available"
+          Platform.Repo.rollback(:done)
+        end)
       end
+
+      assert conn |> get("/exports/#{export.id}") |> response(200)
     end
   end
 end

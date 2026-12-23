@@ -138,6 +138,26 @@ defmodule PlatformWeb.MediaLive.IndexTest do
     end
   end
 
+  test "every row in the table has the same columns as the header", context do
+    %{conn: conn, media: media, other: other} = context
+    {:ok, view, _html} = live(conn, "/incidents?display=table&project_id=#{media.project_id}")
+
+    table = view |> render() |> Floki.parse_document!() |> Floki.find("table.sticky-headers")
+
+    # The EditableTable hook relies on this to determine which value was clicked
+    header =
+      table
+      |> Floki.find("thead th")
+      |> Enum.map(&(Floki.attribute(&1, "data-attribute") != []))
+
+    assert Enum.any?(header)
+
+    for %{slug: slug} <- [media, other] do
+      cells = Floki.find(table, "#table-row-#{slug} > td")
+      assert header == Enum.map(cells, &("table-cell-value" in Floki.attribute(&1, "class")))
+    end
+  end
+
   test "opens the editor when a cell in the table is clicked", %{conn: conn, media: media} do
     {:ok, view, _html} = live(conn, "/incidents?display=table&project_id=#{media.project_id}")
 

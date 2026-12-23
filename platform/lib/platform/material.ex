@@ -874,6 +874,29 @@ defmodule Platform.Material do
   end
 
   @doc """
+  Returns how many versions and files (artifacts) the given media have, and the files' total size in bytes.
+  """
+  def count_artifacts(media_ids) do
+    Repo.one(
+      from(v in MediaVersion,
+        left_lateral_join:
+          a in fragment(
+            "SELECT true AS present, (value->>'file_size')::bigint AS size FROM jsonb_array_elements(?)",
+            v.artifacts
+          ),
+        on: true,
+        where: v.media_id in ^media_ids,
+        select: %{
+          versions: count(v.id, :distinct),
+          files: count(a.present),
+          unknown_sizes: filter(count(a.present), is_nil(a.size)),
+          bytes: type(coalesce(sum(a.size), 0), :integer)
+        }
+      )
+    )
+  end
+
+  @doc """
   Returns the number of media versions associated with the given media ID. We don't require
   the media itself, since sometimes we don't have it loaded.
   """
@@ -1573,6 +1596,31 @@ defmodule Platform.Material do
 
         res
     end
+  end
+
+  @doc """
+  Adds a tag to the media, if it doesn't have it yet. The media is locked while we do, so that tags that
+  are added at the same time aren't lost.
+  """
+  def add_tag_audited(%Media{} = media, tag, %User{} = user) do
+    Repo.transaction(fn ->
+      media = get_media_for_edit!(media.id, lock: true)
+      tags = media.attr_tags || []
+
+      result =
+        if tag in tags do
+          {:ok, media}
+        else
+          update_media_attribute_audited(media, Attribute.get_attribute(:tags), user, %{
+            "attr_tags" => tags ++ [tag]
+          })
+        end
+
+      case result do
+        {:ok, media} -> media
+        {:error, changeset} -> Repo.rollback(changeset)
+      end
+    end)
   end
 
   @doc """

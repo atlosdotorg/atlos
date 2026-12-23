@@ -105,8 +105,17 @@ config :platform, Oban,
     Oban.Plugins.Pruner,
     {Oban.Plugins.Cron,
      crontab: [
-       {"0 * * * *", Platform.Workers.Custodian}
+       {"0 * * * *", Platform.Workers.Custodian},
+       {"*/5 * * * *", Platform.Workers.ExportWorker, args: %{clean_up: true}}
      ]}
   ],
   # We only want one instance of ffmpeg running on the server at a time...
-  queues: [media_archival: 1, auto_metadata: 1, custodian: 1, duplicate_detection: 3]
+  # Exports are bound by the network and the database
+  queues: [
+    csv_exports: 2,
+    full_exports: 1,
+    media_archival: 1,
+    auto_metadata: 1,
+    custodian: 1,
+    duplicate_detection: 3
+  ]

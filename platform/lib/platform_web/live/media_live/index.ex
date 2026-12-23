@@ -1,6 +1,7 @@
 defmodule PlatformWeb.MediaLive.Index do
   alias Platform.Material.Media
   use PlatformWeb, :live_view
+  import PlatformWeb.ExportHelpers
   alias Platform.Material
   alias Platform.Material.Attribute
   alias Platform.Permissions
@@ -8,7 +9,8 @@ defmodule PlatformWeb.MediaLive.Index do
   def mount(_params, _session, socket) do
     {:ok,
      socket
-     |> assign(:title, "Incidents")}
+     |> assign(:title, "Incidents")
+     |> subscribe_to_exports()}
   end
 
   defp handle_params_internal(params, socket) do
@@ -284,18 +286,9 @@ defmodule PlatformWeb.MediaLive.Index do
      |> apply_bulk_action(
        selection,
        fn media ->
-         if (media.attr_tags || []) |> Enum.member?(tag) do
-           :ok
-         else
-           case Platform.Material.update_media_attribute_audited(
-                  media,
-                  Platform.Material.Attribute.get_attribute(:tags),
-                  current_user,
-                  %{"attr_tags" => (media.attr_tags || []) ++ [tag]}
-                ) do
-             {:ok, _} -> :ok
-             _ -> :error
-           end
+         case Material.add_tag_audited(media, tag, current_user) do
+           {:ok, _} -> :ok
+           {:error, _} -> :error
          end
        end,
        "Applying the tag #{tag}...",
@@ -424,6 +417,14 @@ defmodule PlatformWeb.MediaLive.Index do
 
   def handle_event("dismiss_bulk_background_task", _params, socket) do
     {:noreply, socket |> assign(:bulk_background_task, nil)}
+  end
+
+  def handle_event("request_export", _params, socket) do
+    {:noreply, request_export(socket, :csv, socket.assigns.query_params)}
+  end
+
+  def handle_info({:export_updated, export}, socket) do
+    {:noreply, handle_export_update(socket, export)}
   end
 
   def handle_info(

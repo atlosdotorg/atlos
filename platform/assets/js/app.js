@@ -186,6 +186,14 @@ window.getScrollbarWidth = () => {
     return _scrollbarWidth;
 }
 
+// Starts a download without navigating, since that would disconnect us from the server
+window.addEventListener("phx:download", event => {
+    const link = document.createElement("a");
+    link.href = event.detail.url;
+    link.download = "";
+    link.click();
+});
+
 let csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content");
 let liveSocket = new LiveSocket("/live", Socket, {
     dom: {
