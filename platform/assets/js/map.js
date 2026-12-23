@@ -1,5 +1,7 @@
 // Interactivity for the <map-pin> and <map-events> elements.
 import maplibregl from 'maplibre-gl'
+import 'maplibre-gl/dist/maplibre-gl.css'
+import { defineBundle } from './load_bundle'
 
 const defaultMapStyle = "https://api.maptiler.com/maps/7caa67c6-b9f8-4701-9750-0b16b2c85c26/style.json?key=3MNBcFq8hjQtKnOL3tae";
 const satelliteMapStyle = "https://api.maptiler.com/maps/b7ad4c43-0090-4968-8984-a5ea0862e749/style.json?key=3MNBcFq8hjQtKnOL3tae";
@@ -81,7 +83,7 @@ function decodeIncidents(encoded) {
     };
 }
 
-export function initializeMaps() {
+function initializeMaps() {
     document.querySelectorAll("map-pin").forEach(s => {
         if (s.classList.contains("maplibregl-map")) {
             return;
@@ -249,3 +251,5 @@ function initializeIncidentMap(s) {
 
     s.classList.add("map-initialized");
 }
+
+defineBundle("map", { initializeMaps });
