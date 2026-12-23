@@ -1504,6 +1504,31 @@ defmodule Platform.Material do
   end
 
   @doc """
+  Adds a tag to the media, if it doesn't have it yet. The media is locked while we do, so that tags that
+  are added at the same time aren't lost.
+  """
+  def add_tag_audited(%Media{} = media, tag, %User{} = user) do
+    Repo.transaction(fn ->
+      media = get_media_for_edit!(media.id, lock: true)
+      tags = media.attr_tags || []
+
+      result =
+        if tag in tags do
+          {:ok, media}
+        else
+          update_media_attribute_audited(media, Attribute.get_attribute(:tags), user, %{
+            "attr_tags" => tags ++ [tag]
+          })
+        end
+
+      case result do
+        {:ok, media} -> media
+        {:error, changeset} -> Repo.rollback(changeset)
+      end
+    end)
+  end
+
+  @doc """
   Returns whether the update change attribute is combined or legacy. Prior to September 2022, update
   change values (e.g., `new` or `old`) were JSON encodings of the schema field value; now, update values
   are a dictionary of schema fields and their values. This allows us to encode changes to fields in the same
