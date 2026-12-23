@@ -3,6 +3,10 @@ defmodule Platform.Material.MediaSearch do
   import Ecto.Query
   alias Ecto.UUID
   alias Platform.Material.Media
+  alias Platform.Material.MediaSearchDocument
+
+  # Up to how many incidents we compare with the search terms one by one
+  @small_project_size 200
 
   # Search components:
   #   - Query (string)
@@ -106,7 +110,7 @@ defmodule Platform.Material.MediaSearch do
   defp apply_query_component(queryable, changeset, :query) do
     case Map.get(changeset.changes, :query) do
       nil -> queryable
-      query -> Media.text_search(query, queryable)
+      query -> Media.text_search(query, queryable, documents_to_search(changeset))
     end
   end
 
@@ -348,6 +352,24 @@ defmodule Platform.Material.MediaSearch do
     |> apply_query_component(cs, :only_has_unread_notifications, current_user)
     |> apply_sort(cs)
     |> apply_deleted(cs)
+  end
+
+  # The search indexes cover all projects. Common words can match many thousands of other projects'
+  # incidents, which all have to be looked up before we can discard them. So if the project is small, it's
+  # faster to only look at its own incidents. For large projects, the indexes are much faster.
+  defp documents_to_search(changeset) do
+    with {:ok, project_id} <- UUID.cast(Map.get(changeset.changes, :project_id)),
+         ids = incident_ids(project_id, @small_project_size + 1),
+         true <- length(ids) <= @small_project_size do
+      where(MediaSearchDocument, [d], d.media_id in ^ids)
+    else
+      _ -> MediaSearchDocument
+    end
+  end
+
+  defp incident_ids(project_id, limit) do
+    from(m in Media, where: m.project_id == ^project_id, select: m.id, limit: ^limit)
+    |> Platform.Repo.all()
   end
 
   @doc """

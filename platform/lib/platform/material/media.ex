@@ -456,15 +456,16 @@ defmodule Platform.Material.Media do
   @doc """
   Perform a text search on the given queryable. Matches incidents that contain the search terms as
   words, or that literally contain the search terms (e.g., as part of a word).
+
+  Searches the given documents, or the ones of all incidents by default.
   """
-  def text_search(search_terms, queryable \\ Media) do
+  def text_search(search_terms, queryable \\ Media, documents \\ MediaSearchDocument) do
     search_terms = Utils.strip_project_code_from_slugs(search_terms)
 
-    word_matches =
-      search_terms |> Utils.text_search(MediaSearchDocument) |> select([d], d.media_id)
+    word_matches = search_terms |> Utils.text_search(documents) |> select([d], d.media_id)
 
     literal_matches =
-      MediaSearchDocument
+      documents
       |> where([d], like(d.body, fragment("lower(?)", ^Utils.contains_pattern(search_terms))))
       |> select([d], d.media_id)
 

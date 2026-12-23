@@ -429,6 +429,30 @@ defmodule Platform.MaterialTest do
       assert search_ids("ospital ") == [media.id]
     end
 
+    test "text search within a project only finds that project's incidents" do
+      [project, other] = [project_fixture(), project_fixture()]
+      media = media_fixture(%{project_id: project.id, attr_description: "Near the hospital"})
+      _ = media_fixture(%{project_id: project.id, attr_description: "Near the school"})
+      in_other = media_fixture(%{project_id: other.id, attr_description: "Near the hospital"})
+
+      search = fn terms, project_id ->
+        {query, _} =
+          %{query: terms, project_id: project_id}
+          |> Material.MediaSearch.changeset()
+          |> Material.MediaSearch.search_query()
+
+        Enum.map(Material.query_media(query), & &1.id)
+      end
+
+      # Both words, and parts of words
+      for terms <- ["hospital", "ospita"] do
+        assert search.(terms, project.id) == [media.id]
+        assert search.(terms, other.id) == [in_other.id]
+        assert Enum.sort(search.(terms, nil)) == Enum.sort([media.id, in_other.id])
+        assert search.(terms, project_fixture().id) == []
+      end
+    end
+
     test "text search treats wildcards literally" do
       media = media_fixture(%{attr_description: "about 50% damaged"})
       media_fixture(%{attr_description: "about 500 damaged"})
