@@ -7,8 +7,7 @@ defmodule PlatformWeb.MediaLive.Index do
   def mount(_params, _session, socket) do
     {:ok,
      socket
-     |> assign(:title, "Incidents")
-     |> stream(:media_stream, [], dom_id: &"incident-#{&1.slug}")}
+     |> assign(:title, "Incidents")}
   end
 
   defp handle_params_internal(params, socket) do
@@ -92,7 +91,7 @@ defmodule PlatformWeb.MediaLive.Index do
     |> assign(:root_pid, self())
     |> assign(:page, page)
     |> assign(:editing, nil)
-    |> assign_media(results.entries)
+    |> assign(:media, results.entries)
     |> assign(:bulk_background_task, nil)
     |> assign(
       :user_projects,
@@ -159,26 +158,6 @@ defmodule PlatformWeb.MediaLive.Index do
     {:noreply, handle_params_internal(params, socket)}
   end
 
-  defp assign_media(socket, media) do
-    existing_media = Map.get(socket.assigns, :media, [])
-
-    socket
-    |> assign(:media, media)
-    |> then(fn s ->
-      s =
-        Enum.reduce(existing_media, s, fn m, s ->
-          stream_delete_by_dom_id(s, :media_stream, "incident-#{m.slug}")
-        end)
-
-      s =
-        Enum.reduce(media, s, fn m, s ->
-          stream_insert(s, :media_stream, m, dom_id: "incident-#{m.slug}")
-        end)
-
-      s
-    end)
-  end
-
   defp assign_update_media(socket, media_id) do
     existing_media = Map.get(socket.assigns, :media, [])
     new_media = Material.get_media(media_id, for_user: socket.assigns.current_user)
@@ -188,7 +167,6 @@ defmodule PlatformWeb.MediaLive.Index do
       :media,
       existing_media |> Enum.map(fn m -> if(m.id == media_id, do: new_media, else: m) end)
     )
-    |> stream_insert(:media_stream, new_media, dom_id: &"incident-#{&1.slug}")
   end
 
   defp search_media(socket, c, pagination_opts) do

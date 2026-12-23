@@ -3,6 +3,7 @@ defmodule Platform.Utils do
   Utilities for the platform.
   """
   import Ecto.Query, warn: false
+  use Memoize
 
   @tag_regex ~r/((?:\[\[))(@([A-Za-z0-9_]+)(?:\]\]))/
   @identifier_regex ~r/(?:\[\[)((?:[A-Za-z0-9]{1,5}-)?[A-Z0-9]{6})(?:\]\])/
@@ -129,7 +130,8 @@ defmodule Platform.Utils do
   end
 
   def truncate(str, length \\ 30) do
-    if String.length(str) > length do
+    # Equivalent to `String.length(str) > length`, but doesn't have to walk all of a long string
+    if String.slice(str, length, 1) != "" do
       "#{String.slice(str, 0, length - 3) |> String.trim()}..."
     else
       str
@@ -159,9 +161,28 @@ defmodule Platform.Utils do
     end
   end
 
+  # Text that has no special meaning in Markdown (or to us, e.g., as a tag), and which Earmark
+  # doesn't alter typographically: letters, numbers, spaces and basic punctuation, starting with a
+  # letter. The lookahead excludes ellipses, dashes and links.
+  @plain_text_regex ~r/\A(?!.*(?:\.\.|--|:\/\/|www\.))\p{L}[\p{L}\p{M}\p{N} ,.;:()\/%+\-]*\z/u
+
+  @doc """
+  Renders user-provided Markdown to sanitized HTML.
+  """
   def render_markdown(nil), do: ""
 
   def render_markdown(markdown) do
+    # Most values are plain text, and pages like the incident table render thousands of them. Parsing
+    # and sanitizing is ~100x slower than recognizing that there is nothing to parse or sanitize.
+    if String.valid?(markdown) and Regex.match?(@plain_text_regex, markdown) do
+      "<p>\n" <> markdown <> "</p>\n"
+    else
+      _render_markdown(markdown)
+    end
+  end
+
+  # Cached briefly because pages are rendered twice when they load (over HTTP, then over the socket)
+  defmemo _render_markdown(markdown), expires_in: 30_000 do
     # Preprocessing: replace single linebreaks with double linebreaks _except_ when the newline is followed by a list item or a digit
     markdown = Regex.replace(~r/([^\n])(\n)(?![0-9]|\*)/, markdown, "\\1\\2\\2")
 
