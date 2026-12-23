@@ -59,6 +59,26 @@ Hooks.CanTriggerLiveViewEvent = {
         )
     }
 };
+// Runs the global search when the user opens it, rather than on every page load.
+Hooks.GlobalSearch = {
+    mounted() {
+        this.el.addEventListener("globalsearch:open", () => this.search());
+        this.searchIfOpen();
+    },
+    reconnected() {
+        this.searchIfOpen();
+    },
+    // The user may have opened the search before we connected, or while disconnected.
+    searchIfOpen() {
+        if (window.Alpine.$data(this.el).active) {
+            this.search();
+        }
+    },
+    search() {
+        const query = this.el.querySelector("#globalsearch-input").value;
+        this.pushEventTo(this.el, "search", { query });
+    }
+};
 Hooks.ScrollToTop = {
     mounted() {
         this.el.addEventListener("click", e => {

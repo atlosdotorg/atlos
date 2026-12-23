@@ -15,6 +15,8 @@ defmodule Platform.GlobalSearch do
 
   use Memoize
 
+  @results_per_type 3
+
   @doc """
   Search all of Atlos for a given query string for the user.
   """
@@ -25,7 +27,7 @@ defmodule Platform.GlobalSearch do
       String.trim(query)
       |> String.downcase()
 
-    query_only_alphaneumeric = String.replace(query, ~r/[^a-zA-Z0-9\s\-]/, "")
+    query_only_alphaneumeric = String.replace(query_cleaned, ~r/[^a-zA-Z0-9\s\-]/, "")
 
     query_websearch =
       query_cleaned |> String.replace(~r/\s+/, " OR ") |> String.replace(~r/[^a-zA-Z0-9\s\-]/, "")
@@ -57,7 +59,7 @@ defmodule Platform.GlobalSearch do
             ),
           desc: mv.inserted_at
         ],
-        limit: 3,
+        limit: @results_per_type,
         preload: [media: [:project]],
         select: %{
           item: mv,
@@ -100,7 +102,7 @@ defmodule Platform.GlobalSearch do
             ),
           desc: m.inserted_at
         ],
-        limit: 3,
+        limit: @results_per_type,
         preload: [:project],
         select: %{
           item: m,
@@ -137,7 +139,7 @@ defmodule Platform.GlobalSearch do
             ),
           desc: u.inserted_at
         ],
-        limit: 3,
+        limit: @results_per_type,
         select: %{
           item: u,
           exact_match: ilike(u.username, ^"%#{query_only_alphaneumeric}%"),
@@ -173,7 +175,7 @@ defmodule Platform.GlobalSearch do
             ),
           desc: p.inserted_at
         ],
-        limit: 3,
+        limit: @results_per_type,
         select: %{
           item: p,
           exact_match: ilike(p.name, ^"%#{query_only_alphaneumeric}%"),
@@ -213,7 +215,7 @@ defmodule Platform.GlobalSearch do
             ),
           desc: u.inserted_at
         ],
-        limit: 3,
+        limit: @results_per_type,
         select: %{
           item: u,
           exact_match:
@@ -233,11 +235,11 @@ defmodule Platform.GlobalSearch do
     [media_version_results, media_results, users_results, projects_results, updates_results] =
       Task.await_many([
         Task.async(fn ->
-          Repo.all(media_version_query)
+          fetch_results(media_version_query, query_websearch, MediaVersion)
           |> Enum.filter(fn item -> Permissions.can_view_media_version?(user, item.item) end)
         end),
         Task.async(fn ->
-          Repo.all(media_query)
+          fetch_results(media_query, query_websearch, Media)
           |> Enum.filter(fn item -> Permissions.can_view_media?(user, item.item) end)
         end),
         Task.async(fn ->
@@ -252,7 +254,7 @@ defmodule Platform.GlobalSearch do
           |> Enum.filter(fn item -> Permissions.can_view_project?(user, item.item) end)
         end),
         Task.async(fn ->
-          Repo.all(updates_query)
+          fetch_results(updates_query, query_websearch, Update)
           |> Enum.filter(fn item -> Permissions.can_view_update?(user, item.item) end)
         end)
       ])
@@ -264,5 +266,45 @@ defmodule Platform.GlobalSearch do
       projects: projects_results,
       updates: updates_results
     }
+  end
+
+  # With no search terms every match ties on rank, so the ranked query sorts
+  # everything the user can see just to return the newest few rows. Look only at
+  # the newest rows in the table first, which an index makes cheap. If the user
+  # can't see enough of those, fall back to the ranked query, which returns the
+  # same rows and is fast for users who can see little. Ordering the whole table
+  # by recency instead would walk all of it for those users.
+  defp fetch_results(query, "", schema) do
+    recent =
+      case recent_cutoff(schema) do
+        nil ->
+          []
+
+        cutoff ->
+          query
+          |> exclude(:order_by)
+          |> where([x], x.inserted_at >= ^cutoff)
+          |> order_by([x], desc: x.inserted_at)
+          |> Repo.all()
+      end
+
+    if length(recent) == @results_per_type, do: recent, else: Repo.all(query)
+  end
+
+  defp fetch_results(query, _query_websearch, _schema), do: Repo.all(query)
+
+  # When the oldest row in the recent window was inserted, or nil if the table is
+  # smaller than the window.
+  defp recent_cutoff(schema) do
+    window = Application.get_env(:platform, :global_search_recent_window, 10_000)
+
+    Repo.one(
+      from(x in schema,
+        order_by: [desc: x.inserted_at],
+        offset: ^(window - 1),
+        limit: 1,
+        select: x.inserted_at
+      )
+    )
   end
 end
