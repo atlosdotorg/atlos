@@ -345,8 +345,19 @@ defmodule Platform.Material do
     )
   end
 
+  # The linked media doesn't have its own updates, versions, etc. loaded. Otherwise, every update would
+  # contain all of them, and as copying to another process (e.g., a `Task`) duplicates shared terms,
+  # the size of the copy would grow with the square of the number of updates.
   defp link_updates_to_media(%Media{updates: updates} = media) when is_list(updates) do
-    %{media | updates: Enum.map(updates, &%{&1 | media: media})}
+    parent =
+      media
+      |> Ecto.reset_fields([:updates, :versions, :attr_assignments])
+      |> Map.update!(:project, fn
+        %Project{} = project -> Ecto.reset_fields(project, [:memberships])
+        project -> project
+      end)
+
+    %{media | updates: Enum.map(updates, &%{&1 | media: parent})}
   end
 
   defp link_updates_to_media(%Media{} = media), do: media
