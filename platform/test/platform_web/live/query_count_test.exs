@@ -106,6 +106,28 @@ defmodule PlatformWeb.QueryCountTest do
     :counters.get(counter, 1)
   end
 
+  # The number of projects that were loaded with all of their attributes, which can be megabytes each
+  defp count_projects_loaded_with_attributes(fun) do
+    counter = :counters.new(1, [])
+    id = make_ref()
+
+    :telemetry.attach(
+      id,
+      [:platform, :repo, :query],
+      fn _, _, %{query: query, result: result}, _ ->
+        with true <- query =~ ~r/SELECT .*"attributes".* FROM "projects"/,
+             {:ok, %{num_rows: n}} <- result do
+          :counters.add(counter, 1, n)
+        end
+      end,
+      nil
+    )
+
+    fun.()
+    :telemetry.detach(id)
+    :counters.get(counter, 1)
+  end
+
   # Loads the page twice: as a page, and as a live view. Queries that run in parallel sometimes both look
   # up something that's cached afterwards, so the exact number varies slightly.
   defp load(conn, path) do
@@ -161,5 +183,40 @@ defmodule PlatformWeb.QueryCountTest do
       for {name, count} <- large, count > small[name], do: "#{name}: #{small[name]} -> #{count}"
 
     assert grew == []
+  end
+
+  test "pages don't load the attributes of a user's other projects", %{conn: conn, user: user} do
+    %{project: project, media: media} = project(user, 2)
+
+    pages = [
+      "/home",
+      "/projects",
+      "/incidents",
+      "/incidents?project_id=#{project.id}&display=cards",
+      "/incidents?project_id=#{project.id}&display=table",
+      "/incidents?project_id=#{project.id}&display=map",
+      "/projects/#{project.id}",
+      "/projects/#{project.id}/edit",
+      "/projects/#{project.id}/access",
+      "/projects/#{project.id}/queue",
+      "/incidents/#{media.slug}",
+      "/incidents/#{media.slug}/update/description",
+      "/incidents/#{media.slug}/history/description",
+      "/incidents/#{media.slug}/upload",
+      "/incidents/#{media.slug}/upload/copy"
+    ]
+
+    count = fn ->
+      Map.new(pages, fn path ->
+        Memoize.invalidate()
+        {path, count_projects_loaded_with_attributes(fn -> {:ok, _, _} = live(conn, path) end)}
+      end)
+    end
+
+    before = count.()
+    assert before["/incidents/#{media.slug}"] > 0
+
+    for _ <- 1..3, do: project_fixture(%{}, owner: user)
+    assert count.() == before
   end
 end
