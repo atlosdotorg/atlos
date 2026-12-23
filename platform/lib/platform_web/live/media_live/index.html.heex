@@ -283,34 +283,15 @@
     <%= if (not Enum.empty?(@media)) or @display == "map" do %>
       <%= case @display do %>
         <% "map" -> %>
-          <% map_data_only_geolocated =
-            @map_data
-            |> Enum.filter(fn item ->
-              not is_nil(item.geolocation) and not is_nil(item.geolocation.coordinates)
-            end)
-            |> Enum.map(fn item ->
-              {lon, lat} = item.geolocation.coordinates
-
-              %{
-                id: item.id,
-                slug: item.slug,
-                # Stringify to avoid floating point issues
-                lat: "#{lat}",
-                lon: "#{lon}",
-                type: item.status,
-                color: item.display_color || "#60a5fa"
-              }
-            end) %>
-          <% nongeolocated_length = length(@map_data) - length(map_data_only_geolocated) %>
           <div class="flex justify-around">
-            <%= if Ecto.Changeset.get_change(@changeset, :query) != nil and nongeolocated_length > 0 do %>
+            <%= if Ecto.Changeset.get_change(@changeset, :query) != nil and @nongeolocated_count > 0 do %>
               <button
                 class="relative text-sm focus:outline shadow md:-mt-4 z-[10] bg-white py-2 px-4 rounded-full text-center mx-auto text-neutral-600"
                 type="button"
                 x-on:click="document.getElementById('search-form-cards-button').click()"
               >
                 <span class="font-medium text-neutral-800">
-                  <%= nongeolocated_length |> Formatter.format_number() %>
+                  <%= @nongeolocated_count |> Formatter.format_number() %>
                 </span>
                 ungeolocated incidents also match &rarr;
               </button>
@@ -321,7 +302,7 @@
               </div>
             <% end %>
           </div>
-          <.map_events map_data={map_data_only_geolocated} />
+          <.map_events points={@map_points} />
         <% "cards" -> %>
           <div class="top-scroll-anchor"></div>
           <div class="grid gap-4 grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 search-highlighting">

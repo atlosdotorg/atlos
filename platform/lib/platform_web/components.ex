@@ -4144,61 +4144,25 @@ defmodule PlatformWeb.Components do
     """
   end
 
-  attr(:map_data, :list)
+  attr(:points, :list,
+    required: true,
+    doc: "points from `PlatformWeb.MapData.to_points/1`, or nil if they haven't been loaded yet"
+  )
 
   def map_events(assigns) do
-    # Note: interactivity is setup by `app.js` when initializing the map client-side
-
-    map_data = assigns[:map_data]
+    # Note: interactivity is setup by `map.js` when initializing the map client-side
 
     {lat, lon} =
-      with [first | _] <- map_data,
-           %{lat: lat, lon: lon} when -90 <= lat and 90 > lat and -180 <= lon and 180 >= lon <-
-             first do
-        first = map_data |> Enum.at(0)
-        {first[:lat], first[:lon]}
-      else
-        _ -> {35, 35}
+      case assigns.points do
+        [%{lat: lat, lon: lon} | _]
+        when lat >= -90 and lat <= 90 and lon >= -180 and lon <= 180 ->
+          {lat, lon}
+
+        _ ->
+          {35, 35}
       end
 
     assigns = assign(assigns, :lat, lat) |> assign(:lon, lon)
-
-    duplicates =
-      map_data
-      |> Enum.group_by(&{&1.lat, &1.lon})
-      |> Enum.filter(fn {_coord, items} -> length(items) > 1 end)
-      |> Enum.flat_map(fn {_coord, items} -> items end)
-
-    map_data =
-      Enum.map(map_data, fn incident ->
-        case Enum.find_value(duplicates, &(&1.id == incident.id)) do
-          # If not a duplicate, keep the original data
-          nil ->
-            incident
-
-          _ ->
-            seed = incident[:id]
-            {prev_lat, _} = Float.parse(incident[:lat])
-            {prev_lon, _} = Float.parse(incident[:lon])
-
-            # Generate a random number of movement between 0 and 1 meter for each direction
-            hash = :erlang.phash2(seed)
-            _ = :rand.seed(:exsss, {hash, hash, hash})
-
-            lat_movement = :rand.uniform()
-            lon_movement = :rand.uniform()
-
-            # Calculate new coordinates
-            lat_lon_meters = 0.000009
-            new_lat = prev_lat + lat_movement * lat_lon_meters
-            new_lon = prev_lon + lon_movement * lat_lon_meters
-
-            updated_incident = %{incident | lat: "#{new_lat}", lon: "#{new_lon}"}
-            updated_incident
-        end
-      end)
-
-    assigns = assign(assigns, :map_data, map_data)
 
     ~H"""
     <map-events
@@ -4207,7 +4171,7 @@ defmodule PlatformWeb.Components do
       zoom="3"
       id="map_events"
       container-id="map_events_container"
-      data={Jason.encode!(@map_data)}
+      data={@points && PlatformWeb.MapData.encode(@points)}
     />
     <section
       class="fixed relative h-screen w-screen left-0 top-0 bottom-0"

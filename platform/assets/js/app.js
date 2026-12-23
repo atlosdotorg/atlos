@@ -26,22 +26,14 @@ import TomSelect from "../node_modules/tom-select/dist/js/tom-select.complete"
 import { Socket } from "phoenix"
 import { LiveSocket } from "phoenix_live_view"
 import topbar from "../vendor/topbar"
-import maplibregl from 'maplibre-gl'
 import Alpine from 'alpinejs'
 import tippy from 'tippy.js';
 import Mark from 'mark.js';
+import { initializeMaps } from "./map";
 import { InfiniteScroll } from "./infinite_scroll";
 import { setupTextboxInteractivity } from "./textbox_interactivity";
 import { initialize as initializeKeyboardFormSubmits } from "./keyboard_form_submit";
 import { initialize as initializeFormUnloadWarning } from "./form_warnings";
-
-const defaultMapStyle = "https://api.maptiler.com/maps/7caa67c6-b9f8-4701-9750-0b16b2c85c26/style.json?key=3MNBcFq8hjQtKnOL3tae";
-const satelliteMapStyle = "https://api.maptiler.com/maps/b7ad4c43-0090-4968-8984-a5ea0862e749/style.json?key=3MNBcFq8hjQtKnOL3tae";
-maplibregl.setRTLTextPlugin(
-    'https://api.mapbox.com/mapbox-gl-js/plugins/mapbox-gl-rtl-text/v0.2.3/mapbox-gl-rtl-text.js',
-    null,
-    true // Lazy load the plugin
-);
 
 let Hooks = {};
 Hooks.Modal = {
@@ -104,28 +96,33 @@ window.scrollToTop = () => {
     window.scrollTo(0, 0);
 }
 
-// Used by table view to compute height offsets
+// Used by modals and the table view to compute offsets. Measuring forces the browser to lay out the
+// entire page, which is slow for large tables, so we only measure again if the window is resized.
+// Alpine uses this as soon as it starts, so it must be defined before then.
+let _scrollbarWidth = null;
+window.addEventListener("resize", () => { _scrollbarWidth = null; });
 window.getScrollbarWidth = () => {
-    // From https://stackoverflow.com/questions/13382516/getting-scroll-bar-width-using-javascript
+    if (_scrollbarWidth !== null) {
+        return _scrollbarWidth;
+    }
 
-    // Creating invisible container
-    const outer = document.createElement('div');
-    outer.style.visibility = 'hidden';
-    outer.style.overflow = 'scroll'; // forcing scrollbar to appear
-    outer.style.msOverflowStyle = 'scrollbar'; // needed for WinJS apps
+    // Creating a temporary div with scroll
+    let outer = document.createElement("div");
+    outer.style.visibility = "hidden";
+    outer.style.overflow = "scroll";
     document.body.appendChild(outer);
 
-    // Creating inner element and placing it in the container
-    const inner = document.createElement('div');
+    // Creating a child div
+    let inner = document.createElement("div");
     outer.appendChild(inner);
 
-    // Calculating difference between container's full width and the child width
-    const scrollbarWidth = (outer.offsetWidth - inner.offsetWidth);
+    // Calculating scrollbar width
+    _scrollbarWidth = (outer.offsetWidth - inner.offsetWidth);
 
-    // Removing temporary elements from the DOM
+    // Removing the divs
     outer.parentNode.removeChild(outer);
 
-    return scrollbarWidth;
+    return _scrollbarWidth;
 }
 
 let csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content");
@@ -310,230 +307,6 @@ function initializeSmartSelects() {
     });
 }
 
-// Load state from the URL fragment
-function _getTotalURLHashState() {
-    let hashState = {}
-    try {
-        hashState = JSON.parse(atob(window.location.hash.slice(1)) || "{}")
-    } catch (e) { }
-    return hashState
-}
-
-// Load state from the URL fragment, narrowed to a specific key
-function getURLHashState(key) {
-    return _getTotalURLHashState()[key] || {}
-}
-
-// Set state from the URL fragment
-function setURLHashState(key, value) {
-    let currentState = _getTotalURLHashState()
-    currentState[key] = value
-    window.location.hash = btoa(JSON.stringify(currentState))
-}
-
-function initializeMaps() {
-    document.querySelectorAll("map-pin").forEach(s => {
-        if (s.classList.contains("maplibregl-map")) {
-            return;
-        }
-
-        // TODO: support persisting map state in the URL fragment for map pins
-
-        let lon = parseFloat(s.getAttribute("lon"));
-        let lat = parseFloat(s.getAttribute("lat"));
-
-        let map = new maplibregl.Map({
-            container: s.id,
-            style: satelliteMapStyle,
-            center: [lon, lat],
-            zoom: 14
-        });
-
-        new maplibregl.Marker({ color: "#60a5fa" })
-            .setLngLat([lon, lat])
-            .addTo(map);
-    });
-
-    document.querySelectorAll("map-events").forEach(s => {
-        let containerID = s.getAttribute("container-id");
-        let persistedMapData = getURLHashState("map-" + containerID);
-
-        let container = document.getElementById(containerID);
-        if (container.classList.contains("maplibregl-map") || container.classList.contains("map-initialized")) {
-            return;
-        }
-
-
-        let lon = persistedMapData["lon"] || parseFloat(s.getAttribute("lon"));
-        let lat = persistedMapData["lat"] || parseFloat(s.getAttribute("lat"));
-
-        let zoom = persistedMapData["zoom"] || parseFloat(s.getAttribute("zoom") || 6);
-        let style = persistedMapData["style"] || s.getAttribute("style") || defaultMapStyle;
-
-        if (!style.startsWith("https://api.maptiler.com/")) {
-            style = defaultStyle;
-        }
-
-        let map = new maplibregl.Map({
-            container: containerID,
-            style: style,
-            center: [lon, lat],
-            zoom: zoom
-        });
-
-        let updateMapHashState = () => {
-            let center = map.getCenter();
-            let zoom = map.getZoom();
-            setURLHashState("map-" + containerID, {
-                "lon": center.lng,
-                "lat": center.lat,
-                "zoom": zoom,
-                "style": style
-            });
-        }
-
-        let initializeLayers = () => {
-            let elem = document.getElementById(s.id); // 's' might have changed, but its ID hasn't
-
-            if (map.getLayer('incidents')) {
-                map.removeLayer('incidents');
-            }
-
-            if (map.getSource('incidents')) {
-                map.removeSource('incidents');
-            }
-
-            if (elem === null) {
-                return; // The map has been removed from the page
-            }
-
-            let data = JSON.parse(elem.getAttribute("data"));
-
-            let geojson = {
-                "type": "geojson",
-                "data": {
-                    "type": "FeatureCollection",
-                    "features": data.map(incident => {
-                        return {
-                            "type": "Feature",
-                            "properties": {
-                                "description": `
-                                    <div x-data class="fixed w-[350px] h-[190px] flex rounded-lg shadow-lg items-center bg-white justify-around -z-50">
-                                        <div class="flex items-center flex-col">
-                                            <div role="status">
-                                                <svg
-                                                    class="inline mb-2 w-5 h-5 text-neutral-200 animate-spin fill-neutral-700"
-                                                    viewBox="0 0 100 101"
-                                                    fill="none"
-                                                    xmlns="http://www.w3.org/2000/svg"
-                                                >
-                                                    <path
-                                                    d="M100 50.5908C100 78.2051 77.6142 100.591 50 100.591C22.3858 100.591 0 78.2051 0 50.5908C0 22.9766 22.3858 0.59082 50 0.59082C77.6142 0.59082 100 22.9766 100 50.5908ZM9.08144 50.5908C9.08144 73.1895 27.4013 91.5094 50 91.5094C72.5987 91.5094 90.9186 73.1895 90.9186 50.5908C90.9186 27.9921 72.5987 9.67226 50 9.67226C27.4013 9.67226 9.08144 27.9921 9.08144 50.5908Z"
-                                                    fill="currentColor"
-                                                    />
-                                                    <path
-                                                    d="M93.9676 39.0409C96.393 38.4038 97.8624 35.9116 97.0079 33.5539C95.2932 28.8227 92.871 24.3692 89.8167 20.348C85.8452 15.1192 80.8826 10.7238 75.2124 7.41289C69.5422 4.10194 63.2754 1.94025 56.7698 1.05124C51.7666 0.367541 46.6976 0.446843 41.7345 1.27873C39.2613 1.69328 37.813 4.19778 38.4501 6.62326C39.0873 9.04874 41.5694 10.4717 44.0505 10.1071C47.8511 9.54855 51.7191 9.52689 55.5402 10.0491C60.8642 10.7766 65.9928 12.5457 70.6331 15.2552C75.2735 17.9648 79.3347 21.5619 82.5849 25.841C84.9175 28.9121 86.7997 32.2913 88.1811 35.8758C89.083 38.2158 91.5421 39.6781 93.9676 39.0409Z"
-                                                    fill="currentFill"
-                                                    />
-                                                </svg>
-                                            </div>
-                                            <span class="text-neutral-600">Loading</span>
-                                        </div>
-                                    </div>
-                                    <iframe
-                                        src='/incidents/${incident.slug}/card'
-                                        width="350px"
-                                        height="190px"
-                                        class="overflow-hidden transition-all"
-                                        x-transition
-                                        style="opacity: 0"
-                                        x-on:load="$event.target.style.opacity = 1"
-                                    />
-                                `,
-                                "slug": incident.slug,
-                                "color": incident.color
-                            },
-                            'geometry': {
-                                'type': 'Point',
-                                'coordinates': [incident.lon, incident.lat]
-                            }
-                        }
-                    })
-                }
-            };
-
-            map.addSource('incidents', geojson);
-
-            map.addLayer({
-                'id': 'incidents',
-                'type': 'circle',
-                'source': 'incidents',
-                'paint': {
-                    'circle-radius': 7,
-                    'circle-color': ["get", "color"],
-                    'circle-opacity': 0.6,
-                },
-            });
-
-            // When a click event occurs on a feature in the places layer, open a popup at the
-            // location of the feature, with description HTML from its properties.
-            map.on('click', 'incidents', (e) => {
-                // Copy coordinates array.
-                const coordinates = e.features[0].geometry.coordinates.slice();
-                const description = e.features[0].properties.description;
-
-                // Ensure that if the map is zoomed out such that multiple
-                // copies of the feature are visible, the popup appears
-                // over the copy being pointed to.
-                while (Math.abs(e.lngLat.lng - coordinates[0]) > 180) {
-                    coordinates[0] += e.lngLat.lng > coordinates[0] ? 360 : -360;
-                }
-
-                new maplibregl.Popup({ closeButton: false })
-                    .setLngLat(coordinates)
-                    .setHTML(description)
-                    .setMaxWidth("600px")
-                    .addTo(map);
-            });
-
-            // Change the cursor to a pointer when the mouse is over the incidents layer.
-            map.on('mouseenter', 'incidents', () => {
-                map.getCanvas().style.cursor = 'zoom-in';
-            });
-
-            // Change it back to a pointer when it leaves.
-            map.on('mouseleave', 'incidents', () => {
-                map.getCanvas().style.cursor = '';
-            });
-
-            // Update the persisted browser state on move
-            map.on("move", () => {
-                updateMapHashState()
-            });
-        };
-
-        map.on("load", initializeLayers);
-        document.addEventListener("phx:update", initializeLayers);
-
-        document.addEventListener("resize", () => {
-            map.resize();
-        });
-
-        // Setup layer toggle button
-        container.parentElement.querySelector(".layer-toggle-button").addEventListener("click", () => {
-            map.once("idle", initializeLayers);
-            if (map.getStyle().name == "Satellite (Atlos)") {
-                style = defaultMapStyle;
-            } else {
-                style = satelliteMapStyle;
-            }
-            map.setStyle(style);
-        })
-
-        s.classList.add("map-initialized");
-    });
-}
-
 let _searchHighlighter = null;
 function applySearchHighlighting() {
     setTimeout(() => {
@@ -550,8 +323,12 @@ function applySearchHighlighting() {
 
 function applyVegaCharts() {
     document.querySelectorAll("[data-vega]").forEach((elem) => {
-        let spec = JSON.parse(elem.getAttribute("data-vega"));
-        vegaEmbed(elem, spec, { actions: false });
+        let spec = elem.getAttribute("data-vega");
+        if (elem._vegaSpec === spec && elem.firstElementChild !== null) {
+            return; // Already showing this chart
+        }
+        elem._vegaSpec = spec;
+        vegaEmbed(elem, JSON.parse(spec), { actions: false });
     })
 }
 
@@ -561,26 +338,6 @@ function debounce(func, timeout = 25) {
         clearTimeout(timer);
         timer = setTimeout(() => { func.apply(this, args); }, timeout);
     };
-}
-
-window.getScrollbarWidth = () => {
-    // Creating a temporary div with scroll
-    let outer = document.createElement("div");
-    outer.style.visibility = "hidden";
-    outer.style.overflow = "scroll";
-    document.body.appendChild(outer);
-
-    // Creating a child div
-    let inner = document.createElement("div");
-    outer.appendChild(inner);
-
-    // Calculating scrollbar width
-    const scrollbarWidth = (outer.offsetWidth - inner.offsetWidth);
-
-    // Removing the divs
-    outer.parentNode.removeChild(outer);
-
-    return scrollbarWidth;
 }
 
 window.stopBodyScroll = () => {

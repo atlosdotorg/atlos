@@ -46,9 +46,10 @@ defmodule PlatformWeb.ProjectsLive.Show do
      |> assign(:active_project, project)
      |> assign(:membership, membership)
      |> assign(
-       :media,
-       if(socket.assigns.live_action == :map,
-         do: Material.query_media(query)
+       :map_points,
+       # The map needs JavaScript, so we don't load the incidents until we're connected
+       if(socket.assigns.live_action == :map and connected?(socket),
+         do: query |> Material.query_media_map_data() |> PlatformWeb.MapData.to_points()
        )
      )
      |> assign(:full_width, true)
@@ -260,23 +261,8 @@ defmodule PlatformWeb.ProjectsLive.Show do
           </section>
         <% end %>
         <%= if @live_action == :map do %>
-          <% map_data =
-            @media
-            |> Enum.filter(&(not is_nil(&1.attr_geolocation)))
-            |> Enum.map(fn item ->
-              {lon, lat} = item.attr_geolocation.coordinates
-
-              %{
-                slug: item.slug,
-                # Stringify to avoid floating point issues
-                lat: "#{lat}",
-                lon: "#{lon}",
-                id: item.id,
-                color: @project.color
-              }
-            end) %>
           <div class="w-full h-full">
-            <.map_events map_data={map_data} />
+            <.map_events points={@map_points} />
           </div>
         <% end %>
         <%= if @live_action == :queue do %>
