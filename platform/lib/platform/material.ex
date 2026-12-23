@@ -874,6 +874,29 @@ defmodule Platform.Material do
   end
 
   @doc """
+  Returns how many versions and files (artifacts) the given media have, and the files' total size in bytes.
+  """
+  def count_artifacts(media_ids) do
+    Repo.one(
+      from(v in MediaVersion,
+        left_lateral_join:
+          a in fragment(
+            "SELECT true AS present, (value->>'file_size')::bigint AS size FROM jsonb_array_elements(?)",
+            v.artifacts
+          ),
+        on: true,
+        where: v.media_id in ^media_ids,
+        select: %{
+          versions: count(v.id, :distinct),
+          files: count(a.present),
+          unknown_sizes: filter(count(a.present), is_nil(a.size)),
+          bytes: type(coalesce(sum(a.size), 0), :integer)
+        }
+      )
+    )
+  end
+
+  @doc """
   Returns the number of media versions associated with the given media ID. We don't require
   the media itself, since sometimes we don't have it loaded.
   """
