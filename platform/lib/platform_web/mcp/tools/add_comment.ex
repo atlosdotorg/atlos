@@ -54,8 +54,16 @@ defmodule PlatformWeb.MCP.Tools.AddComment do
 
         true ->
           case post_comment(context, media, message) do
-            {:ok, _} -> {:ok, %{success: true}}
-            {:error, changeset} -> {:error, Helpers.changeset_errors(changeset)}
+            {:ok, _} ->
+              Helpers.audit(context, :comment_created, %{
+                media_slug: media.slug,
+                explanation: message
+              })
+
+              {:ok, %{success: true}}
+
+            {:error, changeset} ->
+              {:error, Helpers.changeset_errors(changeset)}
           end
       end
     end

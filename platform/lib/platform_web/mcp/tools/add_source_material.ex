@@ -1,9 +1,7 @@
 defmodule PlatformWeb.MCP.Tools.AddSourceMaterial do
   @behaviour PlatformWeb.MCP.Tool
 
-  alias Platform.Auditor
   alias Platform.Material
-  alias PlatformWeb.MCP.Context
   alias PlatformWeb.MCP.Tools.Helpers
 
   @impl true
@@ -17,7 +15,9 @@ defmodule PlatformWeb.MCP.Tools.AddSourceMaterial do
     "Add a piece of source material to an existing incident by URL. When `archive` is " <>
       "true, Atlos archives the URL's content (screenshots, media files) asynchronously — " <>
       "the returned source material will initially have status \"pending\". When false, an " <>
-      "empty piece of source material is created that references the URL without archiving it."
+      "empty piece of source material is created that references the URL without archiving it " <>
+      "in Atlos. Either way, if the project syncs with the Internet Archive, the URL is also " <>
+      "submitted there, where the archived page is public."
   end
 
   @impl true
@@ -50,6 +50,9 @@ defmodule PlatformWeb.MCP.Tools.AddSourceMaterial do
   def read_only?, do: false
 
   @impl true
+  def hints, do: %{openWorldHint: true}
+
+  @impl true
   def call(context, args) do
     should_archive = args["archive"] == true
 
@@ -72,13 +75,10 @@ defmodule PlatformWeb.MCP.Tools.AddSourceMaterial do
             {:ok, version} ->
               Material.archive_media_version(version)
 
-              Auditor.log(
-                :media_version_uploaded,
-                Map.merge(
-                  %{media_slug: media.slug, source_url: url, via: "mcp"},
-                  Context.audit_metadata(context)
-                )
-              )
+              Helpers.audit(context, :media_version_uploaded, %{
+                media_slug: media.slug,
+                source_url: url
+              })
 
               {:ok, %{source_material: version}}
 

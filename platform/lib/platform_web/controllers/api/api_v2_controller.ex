@@ -150,7 +150,15 @@ defmodule PlatformWeb.APIV2Controller do
             location -> Map.put(media_params, "location", location)
           end
 
-        case Material.create_media_audited(conn.assigns.token, media_params) do
+        attributes =
+          params
+          |> Map.keys()
+          |> Enum.map(&Attribute.get_attribute(&1, project: project))
+          |> Enum.reject(&is_nil/1)
+
+        case Material.create_media_audited(conn.assigns.token, media_params,
+               attributes: attributes
+             ) do
           {:ok, media} ->
             media_with_project =
               Platform.Repo.preload(media, [:project, :versions])

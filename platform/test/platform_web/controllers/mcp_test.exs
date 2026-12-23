@@ -93,6 +93,15 @@ defmodule PlatformWeb.MCPTest do
       |> get("/mcp")
 
     assert json_response(conn, 405)
+
+    # Clients ask whether there is an event stream like this
+    conn =
+      build_conn()
+      |> put_req_header("authorization", "Bearer " <> token.value)
+      |> put_req_header("accept", "text/event-stream")
+      |> get("/mcp")
+
+    assert json_response(conn, 405)
   end
 
   test "initialize, ping, and notifications" do
@@ -188,6 +197,15 @@ defmodule PlatformWeb.MCPTest do
     assert add_comment["title"] == "Add comment"
     assert add_comment["annotations"]["readOnlyHint"] == false
     assert add_comment["annotations"]["destructiveHint"] == false
+    assert add_comment["annotations"]["openWorldHint"] == false
+
+    # They say so if they replace data or contact other websites
+    with_hint = fn hint ->
+      for tool <- response["result"]["tools"], tool["annotations"][hint], do: tool["name"]
+    end
+
+    assert with_hint.("destructiveHint") == ["update_incident_attribute"]
+    assert with_hint.("openWorldHint") == ["add_source_material", "create_incident"]
 
     # Calling a tool the token can't see is a protocol error
     response =
@@ -376,7 +394,7 @@ defmodule PlatformWeb.MCPTest do
     for {urls, message} <- [
           {"https://example.com/a", "must be an array"},
           {["https://example.com/a", "example"], "not valid URLs"},
-          {[1], "not valid URLs"}
+          {[1], "must be an array of strings"}
         ] do
       assert tool_error(token, "create_incident", Map.put(args, "urls", urls)) =~ message
     end
@@ -567,5 +585,83 @@ defmodule PlatformWeb.MCPTest do
                attributes: %{id => bad}
              }) =~ error
     end
+  end
+
+  test "unknown and mistyped arguments are refused" do
+    project = project_fixture()
+    media = media_fixture(%{project_id: project.id})
+    token = api_token_fixture(%{project_id: project.id, permissions: [:read, :comment, :edit]})
+
+    for {tool, arguments, error} <- [
+          {"search_incidents", %{statsu: ["To Do"]}, "unknown arguments: statsu"},
+          {"search_incidents", %{status: "To Do"}, "status must be an array of strings"},
+          {"search_incidents", %{status: [1]}, "status must be an array of strings"},
+          {"search_incidents", %{cursor: 5}, "cursor must be a string"},
+          {"search_incidents", %{geolocation_radius_km: "ten"}, "must be an integer"},
+          {"search_incidents", "query", "arguments must be an object"},
+          {"add_source_material", %{slug: media.slug, url: "https://a.com", archive: "yes"},
+           "archive must be a boolean"},
+          {"update_incident_attribute",
+           %{slug: media.slug, attribute: "tags", value: "tag", message: "test"},
+           "must be an array of strings"},
+          {"update_incident_attribute",
+           %{slug: media.slug, attribute: "type", value: ["Weather"], message: "test"},
+           "attribute not found"}
+        ] do
+      assert tool_error(token, tool, arguments) =~ error
+    end
+
+    # A null is the same as leaving out the argument
+    assert %{"results" => [_]} = call_tool!(token, "search_incidents", %{query: nil})
+  end
+
+  test "the activity feed of an API token only includes its own project" do
+    projects = [project_fixture(), project_fixture(%{code: "OTHER"})]
+
+    tokens =
+      for project <- projects do
+        token = api_token_fixture(%{project_id: project.id, permissions: [:read, :comment]})
+        media = media_fixture(%{project_id: project.id})
+        call_tool!(token, "add_comment", %{slug: media.slug, message: "in #{project.id}"})
+        token
+      end
+
+    for {project, token} <- Enum.zip(projects, tokens) do
+      results = call_tool!(token, "get_incident_updates", %{comments_only: true})["results"]
+      assert Enum.map(results, & &1["explanation"]) == ["in #{project.id}"]
+    end
+  end
+
+  test "create_incident checks every core attribute" do
+    project = project_fixture()
+    token = api_token_fixture(%{project_id: project.id, permissions: [:read, :comment, :edit]})
+
+    arguments = fn attributes ->
+      %{description: "a new incident", sensitive: ["Not Sensitive"], attributes: attributes}
+    end
+
+    for {attributes, error} <- [
+          {%{status: "Bogus"}, "attr_status"},
+          {%{restrictions: ["Bogus"]}, "attr_restrictions"},
+          {%{more_info: String.duplicate("a", 3001)}, "attr_more_info"},
+          {%{time: "late"}, "attr_time"},
+          {%{geolocation_resolution: "Bogus"}, "attr_geolocation_resolution"},
+          {%{type: ["Weather"]}, "unknown attributes"}
+        ] do
+      assert tool_error(token, "create_incident", arguments.(attributes)) =~ error
+    end
+
+    assert Material.list_media() == []
+
+    call_tool!(
+      token,
+      "create_incident",
+      arguments.(%{status: "Completed", time: "10:30:00", geolocation_resolution: "Exact"})
+    )
+
+    assert [media] = Material.list_media()
+    assert media.attr_status == "Completed"
+    assert media.attr_time == ~T[10:30:00]
+    assert media.attr_geolocation_resolution == "Exact"
   end
 end

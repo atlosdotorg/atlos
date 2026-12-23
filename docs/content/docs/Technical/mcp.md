@@ -46,7 +46,7 @@ An agent can work in all of your projects, including projects you join later. It
 | Viewer | Read and comment |
 | Data-only viewer | Read incidents, but not the feed |
 
-If your role changes, the agent's access changes with it. If you're removed from a project, the agent loses access to that project.
+If your role changes, the agent's access changes with it. If you're removed from a project, the agent can no longer use that project.
 
 Anyone in a project can connect an agent to it, and that agent can read whatever they can. If your investigation shouldn't be shared with AI agents, make sure your team knows not to connect them.
 
@@ -57,7 +57,7 @@ An agent's comments and edits appear in the [feed](/incidents/comments-and-the-f
 <p style="text-align: center; margin: 0px; color: grey; font-size:12px;"><i>Changes made through an agent are marked in the feed.</i></p>
 
 ### Disconnect an agent
-To disconnect an agent:
+To disconnect an agent that you connected with your Atlos account:
 1. Navigate to the **Account** page by clicking **Account** on the left sidebar menu.
 2. Find the agent in the **Connected Agents** pane.
 3. Click **Disconnect**.
@@ -65,7 +65,9 @@ To disconnect an agent:
 ![The Connected Agents pane.](mcp-connected-agents.png)
 <p style="text-align: center; margin: 0px; color: grey; font-size:12px;"><i>The Connected Agents pane lists every agent connected to your account.</i></p>
 
-The agent loses access immediately. Changing or resetting your password also disconnects all of your agents.
+The agent can no longer use Atlos, starting immediately. Links to files that it already has can keep working for up to six hours, and it may keep anything it has already read.
+
+Changing or resetting your password also disconnects all of the agents that you connected with your Atlos account.
 
 ## Connect with an API token
 API tokens are useful for automated workflows that shouldn't depend on one person's account. A token only has access to its own project, and its changes appear in the feed under the token's name. Only project owners can create API tokens.
@@ -86,6 +88,8 @@ export ATLOS_API_TOKEN="<your token>"
 codex mcp add atlos --url https://platform.atlos.org/mcp \
   --bearer-token-env-var ATLOS_API_TOKEN
 ```
+
+Agents connected this way don't appear in the **Connected Agents** pane, and changing your password doesn't disconnect them. To disconnect one, a project owner needs to deactivate its token on the project's **Access** page.
 
 ## Available tools
 Agents only see the tools that their access allows.
@@ -111,8 +115,8 @@ Some limits apply to every agent:
 
 ## How we think about safety
 Investigations on Atlos are often sensitive, and we don't take connecting AI agents to them lightly. Two principles guided how we built this feature:
-- **You stay in control.** An agent can only access Atlos if someone connects it, and it can never do more than that person or API token can. You can disconnect it at any time.
-- **Mistakes should be easy to spot and hard to make permanent.** Changes made through an agent are marked in the feed, every attribute it updates comes with an explanation, and it can't delete anything.
+- **You stay in control.** An agent can only access Atlos if someone connects it, and it can never do more than that person or API token can. You can disconnect it at any time, and a project owner can deactivate an API token at any time.
+- **Mistakes should be easy to spot and hard to make permanent.** Changes made through an agent are marked in the feed, every attribute it updates comes with an explanation, and it can't delete incidents, comments, or source material.
 
 These protections reduce the risks of using AI in an investigation, but they don't eliminate them. You can learn more about our approach to security in our [risk model](/safety-and-security/risk-model/).
 
@@ -121,3 +125,4 @@ These protections reduce the risks of using AI in an investigation, but they don
 - **Only connect agents you trust.** Agents choose the name that Atlos displays, and Atlos doesn't verify it. Only click **Connect** if you just started connecting an agent yourself.
 - **Review an agent's work.** Incidents often contain text from untrusted sources, and someone could write that text to mislead an agent. Atlos tells agents not to follow instructions they find in incidents, but they can still make mistakes.
 - **Consider what you share.** Most agents send what they read to the company that runs them. Before you connect one, make sure that's appropriate for all of your projects.
+- **Check whether your project [syncs with the Internet Archive](/incidents/source-material/#enable-internet-archive-archival).** If it does, any link that an agent adds is submitted to the Internet Archive, even if the agent doesn't archive it in Atlos. Pages in the Internet Archive are public.

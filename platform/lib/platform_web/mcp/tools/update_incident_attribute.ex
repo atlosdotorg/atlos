@@ -60,6 +60,9 @@ defmodule PlatformWeb.MCP.Tools.UpdateIncidentAttribute do
   def read_only?, do: false
 
   @impl true
+  def hints, do: %{destructiveHint: true}
+
+  @impl true
   def call(context, args) do
     with {:ok, slug} <- Helpers.require_string(args, "slug"),
          {:ok, attribute_id} <- Helpers.require_string(args, "attribute"),
@@ -73,7 +76,7 @@ defmodule PlatformWeb.MCP.Tools.UpdateIncidentAttribute do
         is_nil(value) ->
           {:error, "value is required"}
 
-        is_nil(attribute) ->
+        is_nil(attribute) or attribute.deprecated == true ->
           {:error, "attribute not found; call get_project to list this project's attribute ids"}
 
         not Helpers.can_edit?(context, media, attribute) ->
@@ -107,6 +110,13 @@ defmodule PlatformWeb.MCP.Tools.UpdateIncidentAttribute do
 
     case result do
       {:ok, updated} ->
+        Helpers.audit(context, :attribute_updated, %{
+          media_slug: media.slug,
+          attribute: attribute.name,
+          value: value,
+          explanation: message
+        })
+
         {:ok, %{success: true, slug: Material.Media.slug_to_display(media), id: updated.id}}
 
       {:error, changeset} ->

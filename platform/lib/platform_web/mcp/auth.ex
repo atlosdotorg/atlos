@@ -29,7 +29,7 @@ defmodule PlatformWeb.MCP.Auth do
     if OAuth.access_token?(provided) do
       case OAuth.authenticate_access_token(provided) do
         {:ok, grant, scopes} ->
-          assign(conn, :mcp_context, Context.from_oauth_grant(grant, scopes))
+          assign_context(conn, Context.from_oauth_grant(grant, scopes))
 
         :error ->
           unauthorized(conn, "invalid_token")
@@ -40,13 +40,16 @@ defmodule PlatformWeb.MCP.Auth do
         when not is_nil(project_id) ->
           conn
           |> assign(:token, token)
-          |> assign(:mcp_context, Context.from_api_token(token))
+          |> assign_context(Context.from_api_token(token))
 
         _ ->
           unauthorized(conn, "invalid_token")
       end
     end
   end
+
+  defp assign_context(conn, context),
+    do: assign(conn, :mcp_context, %{context | remote_ip: conn.assigns[:remote_ip]})
 
   defp unauthorized(conn, error \\ nil) do
     challenge =

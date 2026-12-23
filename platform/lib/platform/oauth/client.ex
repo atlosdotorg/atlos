@@ -49,8 +49,10 @@ defmodule Platform.OAuth.Client do
         # Private-use schemes for native apps. RFC 8252 recommends reverse
         # domain names, but popular clients (e.g. Cursor) use plain names, so
         # instead rule out schemes that a browser would act on itself.
+        # An https URI only gets here if it has no host, which browsers repair
+        # by taking one from the path.
         String.match?(scheme, ~r/^[a-z][a-z0-9+.\-]*$/) and
-          scheme not in @browser_handled_schemes
+          scheme not in ["https" | @browser_handled_schemes]
 
       _ ->
         false

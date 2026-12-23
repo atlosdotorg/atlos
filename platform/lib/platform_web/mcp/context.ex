@@ -20,14 +20,15 @@ defmodule PlatformWeb.MCP.Context do
   alias Platform.OAuth.Grant
 
   @enforce_keys [:actor, :permissions, :cursor_salt]
-  defstruct [:actor, :project_id, :permissions, :cursor_salt, :oauth_grant]
+  defstruct [:actor, :project_id, :permissions, :cursor_salt, :oauth_grant, :remote_ip]
 
   @type t :: %__MODULE__{
           actor: APIToken.t() | User.t(),
           project_id: binary() | nil,
           permissions: [:read | :comment | :edit],
           cursor_salt: binary(),
-          oauth_grant: Grant.t() | nil
+          oauth_grant: Grant.t() | nil,
+          remote_ip: String.t() | nil
         }
 
   def from_api_token(%APIToken{} = token) do

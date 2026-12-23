@@ -39,7 +39,8 @@ defmodule PlatformWeb.MCP.Tools.SearchIncidents do
         "query" => %{
           "type" => "string",
           "description" =>
-            "Full-text search over the incident's description, comments, and metadata."
+            "Full-text search over the incident's description, attributes, and source material. " <>
+              "Comments aren't searched; use get_incident_updates to read them."
         },
         "status" => %{
           "type" => "array",

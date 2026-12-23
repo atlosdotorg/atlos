@@ -1,10 +1,14 @@
 defmodule PlatformWeb.OAuthAuthorizeView do
   use PlatformWeb, :view
 
-  def redirect_host(redirect_uri) do
+  @doc """
+  Where a redirect URI leads, for display. Private-use schemes open an app and
+  can contain any hostname, so the scheme is shown to tell them from websites.
+  """
+  def redirect_destination(redirect_uri) do
     case URI.parse(redirect_uri) do
-      %URI{host: host} when host not in [nil, ""] -> host
-      %URI{scheme: scheme} -> "#{scheme}://"
+      %URI{scheme: scheme, host: host} when scheme in ["http", "https"] -> host
+      %URI{scheme: scheme, host: host} -> "#{scheme}://#{host}"
     end
   end
 
@@ -39,9 +43,15 @@ defmodule PlatformWeb.OAuthAuthorizeView do
       Enum.filter(@access_levels, fn level -> Enum.all?(level.scopes, &(&1 in offered_scopes)) end)
 
   @doc """
-  The access level selected by default: the most access on offer.
+  The access level selected by default: the most access on offer, or `nil` if
+  the user isn't in any projects.
   """
-  def default_access(offered_scopes), do: hd(access_levels(offered_scopes)).value
+  def default_access(offered_scopes) do
+    case access_levels(offered_scopes) do
+      [level | _] -> level.value
+      [] -> nil
+    end
+  end
 
   def role_name(role), do: role |> to_string() |> String.replace("_", " ") |> String.capitalize()
 

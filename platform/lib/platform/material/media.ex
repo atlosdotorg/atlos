@@ -116,6 +116,8 @@ defmodule Platform.Material.Media do
       :attr_sensitive,
       :attr_status,
       :attr_date,
+      :attr_time,
+      :attr_geolocation_resolution,
       :deleted,
       :project_id,
       :urls,

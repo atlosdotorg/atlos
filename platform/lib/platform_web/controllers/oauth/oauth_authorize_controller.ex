@@ -3,10 +3,11 @@ defmodule PlatformWeb.OAuthAuthorizeController do
   The OAuth authorization endpoint: a consent screen where a signed-in user
   chooses what level of access to give an MCP client across their projects.
 
-  Request errors that can't be safely reported to the client (an unknown
-  client, or a redirect URI the client didn't register) are shown to the user;
-  everything else is reported by redirecting back to the client, per
-  RFC 6749 section 4.1.2.1.
+  Problems with a request are shown to the user. Anyone can register a client,
+  so redirecting straight back to it with the error (RFC 6749 section 4.1.2.1)
+  would let a link to Atlos send people to any website without asking them
+  (RFC 9700 section 4.11.2). Instead, if the redirect URI is one the client
+  registered, the page links to it.
   """
 
   use PlatformWeb, :controller
@@ -89,6 +90,12 @@ defmodule PlatformWeb.OAuthAuthorizeController do
     do: render_error(conn, "Choose what access to give this agent, then try again.")
 
   defp validate_request(conn, params) do
+    if Enum.all?(@request_params, &(is_nil(params[&1]) or is_binary(params[&1]))),
+      do: validate_client(conn, params),
+      else: render_error(conn, "This agent's request to connect isn't valid.")
+  end
+
+  defp validate_client(conn, params) do
     client = OAuth.get_client_by_client_id(params["client_id"])
 
     redirect_uri =
@@ -138,10 +145,11 @@ defmodule PlatformWeb.OAuthAuthorizeController do
           {:ok, Map.merge(request, %{scopes: scopes, code_challenge: params["code_challenge"]})}
         else
           {:error, error, description} ->
-            redirect_to_client(conn, request, %{
-              "error" => error,
-              "error_description" => description
-            })
+            render_error(
+              conn,
+              "This agent's request to connect isn't valid: #{description}.",
+              client_url(request, %{"error" => error, "error_description" => description})
+            )
         end
     end
   end
@@ -167,6 +175,12 @@ defmodule PlatformWeb.OAuthAuthorizeController do
     do: String.trim_trailing(resource, "/") == MCP.Auth.resource_url()
 
   defp redirect_to_client(conn, request, response_params) do
+    conn
+    |> redirect(external: client_url(request, response_params))
+    |> halt()
+  end
+
+  defp client_url(request, response_params) do
     uri = URI.parse(request.redirect_uri)
 
     query =
@@ -175,15 +189,13 @@ defmodule PlatformWeb.OAuthAuthorizeController do
       |> Map.put("iss", PlatformWeb.OAuthController.issuer())
       |> then(fn q -> if request.state, do: Map.put(q, "state", request.state), else: q end)
 
-    conn
-    |> redirect(external: URI.to_string(%{uri | query: URI.encode_query(query)}))
-    |> halt()
+    URI.to_string(%{uri | query: URI.encode_query(query)})
   end
 
-  defp render_error(conn, message) do
+  defp render_error(conn, message, return_url \\ nil) do
     conn
     |> put_status(:bad_request)
-    |> render("error.html", title: "Unable to connect", message: message)
+    |> render("error.html", title: "Unable to connect", message: message, return_url: return_url)
     |> halt()
   end
 end

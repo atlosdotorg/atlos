@@ -1,6 +1,8 @@
 defmodule PlatformWeb.OAuthTest do
   use PlatformWeb.ConnCase
 
+  import Ecto.Query
+  import ExUnit.CaptureLog
   import Phoenix.LiveViewTest
 
   import Platform.AccountsFixtures
@@ -196,7 +198,9 @@ defmodule PlatformWeb.OAuthTest do
             "javascript:alert(1)",
             "data:text/html,hi",
             "file:///etc/passwd",
-            "https://x.example.com/#f"
+            "https://x.example.com/#f",
+            # Browsers would go to example.com
+            "https:///example.com/cb"
           ] do
         conn =
           build_conn()
@@ -205,6 +209,10 @@ defmodule PlatformWeb.OAuthTest do
 
         assert json_response(conn, 400)["error"] == "invalid_redirect_uri"
       end
+
+      # Not an array
+      conn = post(build_conn(), "/oauth/register", %{redirect_uris: "https://a.example.com/cb"})
+      assert %{"error" => "invalid_redirect_uri"} = json_response(conn, 400)
     end
   end
 
@@ -235,34 +243,70 @@ defmodule PlatformWeb.OAuthTest do
       assert html_response(conn, 400) =~ "redirect address"
     end
 
-    test "redirects other request errors back to the client" do
+    test "shows other request errors, linking to the client rather than redirecting to it" do
       user = user_fixture()
       client_id = register_client()
 
-      for bad_challenge <- ["", "short", String.duplicate("a", 300)] do
+      for {overrides, error} <- [
+            {%{"code_challenge" => ""}, "invalid_request"},
+            {%{"code_challenge" => "short"}, "invalid_request"},
+            {%{"code_challenge" => String.duplicate("a", 300)}, "invalid_request"},
+            {%{"code_challenge_method" => "plain"}, "invalid_request"},
+            {%{"response_type" => "token"}, "unsupported_response_type"},
+            {%{"scope" => "admin"}, "invalid_scope"},
+            {%{"resource" => "https://elsewhere.example.com/mcp"}, "invalid_target"}
+          ] do
+        html =
+          build_conn()
+          |> log_in_user(user)
+          |> get("/oauth/authorize", authorize_params(client_id, overrides))
+          |> html_response(400)
+
+        assert html =~ "Return to client.example.com"
+        assert [_, href] = Regex.run(~r/href="(https:\/\/client\.example\.com[^"]*)"/, html)
+        query = href |> String.replace("&amp;", "&") |> URI.parse() |> Map.get(:query)
+        assert %{"error" => ^error, "state" => "xyz"} = URI.decode_query(query)
+      end
+
+      # Parameters that aren't strings
+      for name <- ["state", "scope", "resource", "redirect_uri", "client_id"] do
         conn =
           build_conn()
           |> log_in_user(user)
-          |> get(
-            "/oauth/authorize",
-            authorize_params(client_id, %{"code_challenge" => bad_challenge})
-          )
+          |> get("/oauth/authorize", authorize_params(client_id, %{name => %{"a" => "b"}}))
 
-        {_, query} = redirect_query(conn)
-        assert query["error"] == "invalid_request"
-        assert query["state"] == "xyz"
+        assert html_response(conn, 400) =~ "isn&#39;t valid"
       end
+    end
 
-      conn =
+    test "shows the scheme of redirect URIs that open an app" do
+      user = user_fixture()
+      project_fixture(%{}, owner: user)
+      uri = "someapp://client.example.com/cb"
+
+      html =
         build_conn()
         |> log_in_user(user)
         |> get(
           "/oauth/authorize",
-          authorize_params(client_id, %{"resource" => "https://elsewhere.example.com/mcp"})
+          authorize_params(register_client([uri]), %{"redirect_uri" => uri})
         )
+        |> html_response(200)
 
-      {_, query} = redirect_query(conn)
-      assert query["error"] == "invalid_target"
+      assert html =~ "<strong>someapp://client.example.com</strong>"
+    end
+
+    test "explains why someone with no projects can't connect" do
+      html =
+        build_conn()
+        |> log_in_user(user_fixture())
+        |> get("/oauth/authorize", authorize_params(register_client()))
+        |> html_response(200)
+
+      assert html =~ "aren&#39;t a member of any project" or
+               html =~ "aren't a member of any project"
+
+      refute html =~ ~s(value="approve")
     end
 
     test "lists the projects the client will reach, including data-only viewer ones" do
@@ -418,6 +462,20 @@ defmodule PlatformWeb.OAuthTest do
       assert OAuth.authenticate_access_token(tokens["access_token"]) == :error
     end
 
+    test "the redirect URI may be left out, but not differ" do
+      user = user_fixture()
+      project_fixture(%{}, owner: user)
+      client_id = register_client()
+
+      code = approve(user, client_id)
+      assert {:ok, _} = OAuth.exchange_authorization_code(client_id, code, nil, @verifier)
+
+      code = approve(user, client_id)
+
+      assert {:error, "invalid_grant", _} =
+               OAuth.exchange_authorization_code(client_id, code, @redirect_uri <> "2", @verifier)
+    end
+
     test "codes are bound to the client that requested them" do
       user = user_fixture()
       project_fixture(%{}, owner: user)
@@ -535,6 +593,86 @@ defmodule PlatformWeb.OAuthTest do
       |> json_response(200)
 
       assert json_response(rpc(tokens["access_token"], "ping", %{}), 401)
+    end
+
+    test "revoking a refresh token that was just replaced disables the grant" do
+      user = user_fixture()
+      project_fixture(%{}, owner: user)
+      {client_id, tokens} = connect_client(user)
+      {:ok, second} = OAuth.refresh(client_id, tokens["refresh_token"])
+
+      OAuth.revoke_token(tokens["refresh_token"])
+
+      assert OAuth.authenticate_access_token(second.access_token) == :error
+      assert {:error, "invalid_grant", _} = OAuth.refresh(client_id, tokens["refresh_token"])
+    end
+
+    test "revoking all access can't miss a code that is being exchanged" do
+      # Use real connections, as the test sandbox would make both sides share one. Nothing is rolled
+      # back this way, so only create what's needed, and delete it afterwards.
+      Ecto.Adapters.SQL.Sandbox.mode(Repo, :auto)
+      name = "race#{System.unique_integer([:positive])}"
+
+      user =
+        Repo.insert!(%Platform.Accounts.User{
+          email: "#{name}@example.com",
+          username: name,
+          hashed_password: "unused"
+        })
+
+      {:ok, client} =
+        OAuth.register_client(%{"client_name" => name, "redirect_uris" => [@redirect_uri]})
+
+      code = OAuth.random_token()
+
+      Repo.insert!(%OAuth.AuthorizationCode{
+        code_hash: :crypto.hash(:sha256, code),
+        client_id: client.id,
+        user_id: user.id,
+        scopes: ["read"],
+        redirect_uri: @redirect_uri,
+        code_challenge: challenge(),
+        expires_at: DateTime.utc_now() |> DateTime.add(600) |> DateTime.truncate(:second)
+      })
+
+      on_exit(fn ->
+        Ecto.Adapters.SQL.Sandbox.mode(Repo, :auto)
+
+        for schema <- [OAuth.Grant, OAuth.AuthorizationCode],
+            do: Repo.delete_all(from(r in schema, where: r.user_id == ^user.id))
+
+        for record <- [user, client], do: Repo.delete!(record)
+        Ecto.Adapters.SQL.Sandbox.mode(Repo, :manual)
+      end)
+
+      # Hold up the exchange between using the code and creating the grant, by locking the client
+      # that the grant refers to
+      test = self()
+
+      blocker =
+        Task.async(fn ->
+          Repo.transaction(fn ->
+            Repo.one!(from(c in OAuth.Client, where: c.id == ^client.id, lock: "FOR UPDATE"))
+            send(test, :locked)
+            receive do: (:release -> :ok)
+          end)
+        end)
+
+      assert_receive :locked, 5000
+
+      exchange =
+        Task.async(fn ->
+          OAuth.exchange_authorization_code(client.client_id, code, @redirect_uri, @verifier)
+        end)
+
+      Process.sleep(200)
+      revoke = Task.async(fn -> OAuth.revoke_all(user) end)
+      Process.sleep(200)
+      send(blocker.pid, :release)
+
+      for task <- [blocker, revoke], do: Task.await(task)
+      assert {:ok, _tokens} = Task.await(exchange)
+      assert OAuth.list_active_grants(user) == []
     end
   end
 
@@ -993,6 +1131,84 @@ defmodule PlatformWeb.OAuthTest do
       assert json_response(rpc(tokens["access_token"], "ping", %{}), 401)
       assert {:error, "invalid_grant", _} = OAuth.refresh(client_id, tokens["refresh_token"])
       assert json_response(exchange(client_id, pending_code), 400)
+    end
+
+    test "editors can't create incidents that are already completed" do
+      editor = member(project_fixture(), :editor)
+      {_, tokens} = connect_client(editor)
+
+      result =
+        call_tool(tokens["access_token"], "create_incident", %{
+          description: "a new incident",
+          sensitive: ["Not Sensitive"],
+          attributes: %{status: "Completed"}
+        })
+
+      assert result["isError"]
+      assert hd(result["content"])["text"] =~ "Only project managers and owners"
+    end
+
+    test "changes are recorded in the audit log, along with who made them" do
+      user = user_fixture()
+      project = project_fixture(%{}, owner: user)
+      media = media_fixture(%{project_id: project.id})
+      {_, tokens} = connect_client(user)
+
+      Logger.configure(level: :notice)
+      on_exit(fn -> Logger.configure(level: :warning) end)
+
+      for {event, tool, arguments} <- [
+            {:comment_created, "add_comment", %{message: "a comment"}},
+            {:attribute_updated, "update_incident_attribute",
+             %{attribute: "status", value: "In Progress", message: "starting"}},
+            {:media_version_uploaded, "add_source_material", %{url: "https://example.com/a"}}
+          ] do
+        log =
+          capture_log(fn ->
+            call_tool!(tokens["access_token"], tool, Map.put(arguments, :slug, media.slug))
+          end)
+
+        assert log =~ "[auditor] #{event}"
+        assert log =~ ~s("authed_username":"#{user.username}")
+        assert log =~ ~s("remote_ip":"127.0.0.1")
+        assert log =~ ~s("via":"mcp")
+      end
+    end
+
+    test "hidden activity can't be counted from the feed's pages" do
+      owner = user_fixture()
+      project = project_fixture(%{}, owner: owner)
+      viewer = member(project, :viewer)
+      [visible, hidden, deleted] = for _ <- 1..3, do: media_fixture(%{project_id: project.id})
+
+      comment = fn media, text ->
+        {:ok, update} =
+          Updates.change_from_comment(media, owner, %{"explanation" => text})
+          |> Updates.create_update_from_changeset()
+
+        update
+      end
+
+      comment.(visible, "visible comment")
+      comment.(visible, "hidden comment") |> Ecto.Changeset.change(hidden: true) |> Repo.update!()
+      for i <- 1..30, do: comment.(hidden, "on a hidden incident #{i}")
+      comment.(deleted, "on a deleted incident")
+
+      Repo.update!(Ecto.Changeset.change(hidden, attr_restrictions: ["Hidden"]))
+      Repo.update!(Ecto.Changeset.change(deleted, deleted: true))
+      Memoize.invalidate()
+
+      feed = fn user ->
+        {_, tokens} = connect_client(user)
+        call_tool!(tokens["access_token"], "get_incident_updates", %{comments_only: true})
+      end
+
+      assert %{"results" => [%{"explanation" => "visible comment"}], "cursor" => nil} =
+               feed.(viewer)
+
+      assert %{"results" => results, "cursor" => cursor} = feed.(owner)
+      assert length(results) == 25
+      assert cursor
     end
 
     test "users can list and revoke their grants" do

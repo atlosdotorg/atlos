@@ -105,7 +105,8 @@ defmodule PlatformWeb.MCP.Tools.GetIncidentUpdates do
           end)
           |> then(fn q ->
             if args["comments_only"] == true, do: where(q, [u], u.type == :comment), else: q
-          end),
+          end)
+          |> only_visible(context),
           after: after_cursor,
           limit: @page_size
         )
@@ -147,9 +148,27 @@ defmodule PlatformWeb.MCP.Tools.GetIncidentUpdates do
     end
   end
 
-  # Users don't see hidden updates unless they are a project owner or manager.
-  # Filtering after pagination can make a page shorter than the page size;
-  # the cursor still advances correctly.
+  # Leave out updates the user can't view before paginating. Otherwise, short
+  # pages and their cursors would reveal how much hidden activity there is.
+  # This must be at least as strict as `Permissions.can_view_update?/2`.
+  defp only_visible(query, %{actor: %APIToken{}}), do: query
+
+  defp only_visible(query, %{actor: %User{}} = context) do
+    moderated =
+      for %{role: role, project_id: id} <- Context.memberships(context),
+          role in [:owner, :manager],
+          do: id
+
+    where(
+      query,
+      [u, m],
+      m.project_id in ^moderated or
+        (not u.hidden and not m.deleted and
+           (is_nil(m.attr_restrictions) or "Hidden" not in m.attr_restrictions))
+    )
+  end
+
+  # The full permission check, as a safeguard in case the query misses something
   defp visible_updates(%{actor: %APIToken{}}, updates), do: updates
 
   defp visible_updates(%{actor: %User{} = user}, updates),
