@@ -108,7 +108,12 @@ function initialize() {
             }
         });
 
+        // Tagify emits an event for each tag that we add. These aren't changes by the user, and each one
+        // would have LiveView read the entire form and send it to the server.
+        let stop = event => event.stopPropagation();
+        ["input", "change"].forEach(name => input.addEventListener(name, stop));
         tagify.addTags(value);
+        ["input", "change"].forEach(name => input.removeEventListener(name, stop));
 
         tagify.on("change", event => {
             feedbackElem.value = JSON.stringify(event.detail.tagify.value.map(x => x.value));
