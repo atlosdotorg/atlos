@@ -372,6 +372,7 @@
                                   do: "border-bottom: 2px solid #{group.color};"
                               }
                               data-tooltip={if not is_atom(group), do: group.name, else: nil}
+                              data-attribute={attr.name}
                             >
                               <%= attr.label %>
                             </th>
@@ -387,7 +388,7 @@
                         </tr>
                       </thead>
                       <div class="top-scroll-anchor"></div>
-                      <tbody class="bg-white" id="media-list-table-body">
+                      <tbody class="bg-white" id="media-list-table-body" phx-hook="EditableTable">
                         <.live_component
                           :for={media <- @media}
                           module={PlatformWeb.MediaLive.TableRow}

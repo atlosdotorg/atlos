@@ -16,19 +16,31 @@ defmodule PlatformWeb.MediaLive.IndexTest do
     %{media: media, other: other}
   end
 
+  # The selector of an incident's value in the table. Cells don't identify their attribute themselves.
+  defp cell(view, media, attribute) do
+    column =
+      view
+      |> render()
+      |> Floki.parse_document!()
+      |> Floki.find("table.sticky-headers th")
+      |> Enum.find_index(&(Floki.attribute(&1, "data-attribute") == [to_string(attribute)]))
+
+    "#table-row-#{media.slug} > td:nth-child(#{column + 1})"
+  end
+
   test "table view shows each incident, and updates the row that was edited", context do
     %{conn: conn, media: media, other: other} = context
 
     {:ok, view, _html} = live(conn, "/incidents?display=table&project_id=#{media.project_id}")
 
-    assert has_element?(view, "#table-row-#{media.slug}-description", "a plain")
-    assert has_element?(view, "#table-row-#{other.slug}-description strong", "bold")
+    assert has_element?(view, cell(view, media, "description"), "a plain")
+    assert has_element?(view, cell(view, other, "description") <> " strong", "bold")
 
     {:ok, updated} = Material.update_media(media, %{attr_description: "an edited description"})
     send(view.pid, {:end_attribute_edit, updated})
 
-    assert has_element?(view, "#table-row-#{media.slug}-description", "an edited")
-    assert has_element?(view, "#table-row-#{other.slug}-description strong", "bold")
+    assert has_element?(view, cell(view, media, "description"), "an edited")
+    assert has_element?(view, cell(view, other, "description") <> " strong", "bold")
   end
 
   test "table view shows every type of value, including decorators", context do
@@ -87,7 +99,7 @@ defmodule PlatformWeb.MediaLive.IndexTest do
 
     text = fn name ->
       view
-      |> element("#table-row-#{media.slug}-#{name}")
+      |> element(cell(view, media, name))
       |> render()
       |> Floki.parse_fragment!()
       |> Floki.text(sep: " ")
@@ -104,14 +116,40 @@ defmodule PlatformWeb.MediaLive.IndexTest do
     assert text.("tags") == "—"
   end
 
+  test "table view shows plain, long, and formatted text", context do
+    %{conn: conn, media: media} = context
+
+    for {description, expected} <- [
+          {"Plain, simple text (really)", "Plain, simple text (really)"},
+          {"this < that & more", "this < that & more"},
+          {"<script>alert(1)</script>", "alert(1)"},
+          {"with **bold** text", "with bold text"},
+          {"two\nlines", "twolines"},
+          {String.duplicate("word ", 40), String.duplicate("word ", 15) <> "wo…"}
+        ] do
+      {:ok, _} = Material.update_media(media, %{attr_description: description})
+      {:ok, view, _html} = live(conn, "/incidents?display=table&project_id=#{media.project_id}")
+
+      html = view |> element(cell(view, media, "description")) |> render()
+      refute html =~ "<script"
+
+      text = html |> Floki.parse_fragment!() |> Floki.text() |> String.split() |> Enum.join(" ")
+      assert text == expected
+    end
+  end
+
   test "opens the editor when a cell in the table is clicked", %{conn: conn, media: media} do
     {:ok, view, _html} = live(conn, "/incidents?display=table&project_id=#{media.project_id}")
 
     refute has_element?(view, "#attr_description-attribute-form")
 
+    # See the EditableTable hook
+    assert has_element?(view, "#table-row-#{media.slug}[data-media-id='#{media.id}']")
+    assert has_element?(view, cell(view, media, "description"), "a plain description")
+
     view
-    |> element("#table-row-#{media.slug}-description")
-    |> render_click()
+    |> element("#media-list-table-body")
+    |> render_hook("edit_attribute", %{"attribute" => "description", "media-id" => media.id})
 
     assert has_element?(view, "#attr_description-attribute-form", "a plain description")
   end

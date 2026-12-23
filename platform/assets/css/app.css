@@ -50,6 +50,22 @@
     @apply flex items-center gap-1 self-start break-all;
   }
 
+  /* Text and options that are on their own */
+  .table-value > .value-text {
+    @apply inline-flex max-w-full my-px;
+    color: #374151;
+    font-size: 0.875rem;
+    line-height: 1.7142857;
+  }
+
+  .table-value > .chip {
+    @apply inline-flex text-xs;
+  }
+
+  .table-value > small {
+    @apply inline-block align-top ml-1 mt-1 text-xs text-neutral-500;
+  }
+
   .table-value .prose {
     @apply inline-block my-px;
     overflow-wrap: break-word;

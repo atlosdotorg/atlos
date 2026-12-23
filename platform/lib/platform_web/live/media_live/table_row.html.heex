@@ -1,6 +1,7 @@
 <tr
   class={"search-highlighting group transition-all " <> @background_color}
   id={"table-row-#{@media.slug}"}
+  data-media-id={@media.id}
   x-bind:class={"{'!bg-urge-50': hasItemSelected('#{@media.id}'), 'processing:animate-pulse': hasItemSelected('#{@media.id}')}"}
 >
   <td
@@ -98,15 +99,9 @@
       </.link>
     </div>
   </td>
+  <%!-- These have no attributes of their own, since there are thousands. See the EditableTable hook. --%>
   <%= for {attr, _group} <- @attributes_with_groups do %>
-    <td
-      class="table-cell-value"
-      phx-click="edit_attribute"
-      phx-value-attribute={attr.name}
-      phx-value-media-id={@media.id}
-      id={"table-row-" <> @media.slug <> "-" <> to_string(attr.name)}
-      phx-no-format
-    ><.attr_display_compact attr={attr} media={@media} current_user={@current_user} membership={@membership} /></td>
+    <td class="table-cell-value" phx-no-format><.attr_display_compact attr={attr} media={@media} current_user={@current_user} membership={@membership} /></td>
   <% end %>
   <%= for idx <- 0..@source_cols do %>
     <td

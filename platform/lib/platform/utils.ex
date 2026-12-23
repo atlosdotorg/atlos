@@ -167,14 +167,20 @@ defmodule Platform.Utils do
   @plain_text_regex ~r/\A(?!.*(?:\.\.|--|:\/\/|www\.))\p{L}[\p{L}\p{M}\p{N} ,.;:()\/%+\-]*\z/u
 
   @doc """
+  Whether there is certainly no Markdown, HTML, or anything else to process in the text.
+  """
+  def plain_text?(text), do: String.valid?(text) and Regex.match?(@plain_text_regex, text)
+
+  @doc """
   Renders user-provided Markdown to sanitized HTML.
   """
+
   def render_markdown(nil), do: ""
 
   def render_markdown(markdown) do
     # Most values are plain text, and pages like the incident table render thousands of them. Parsing
     # and sanitizing is ~100x slower than recognizing that there is nothing to parse or sanitize.
-    if String.valid?(markdown) and Regex.match?(@plain_text_regex, markdown) do
+    if plain_text?(markdown) do
       "<p>\n" <> markdown <> "</p>\n"
     else
       _render_markdown(markdown)

@@ -66,6 +66,20 @@ Hooks.GlobalSearch = {
         this.loadIfOpen();
     }
 }
+Hooks.EditableTable = {
+    // Opens the editor when a value is clicked. The incident table has thousands of values, so we work out
+    // which one was clicked from its row and column, rather than have every one of them specify it.
+    mounted() {
+        this.el.addEventListener("click", event => {
+            const cell = event.target.closest("td");
+            const mediaId = cell?.parentElement.dataset.mediaId;
+            const attribute = cell?.closest("table").tHead.rows[0].cells[cell.cellIndex]?.dataset.attribute;
+            if (mediaId && attribute) {
+                this.pushEvent("edit_attribute", { attribute, "media-id": mediaId });
+            }
+        });
+    }
+}
 Hooks.LoadMoreOnScroll = {
     // Loads more items shortly before the user reaches the end of the list. The button remains usable, in
     // case nothing new could be loaded.
