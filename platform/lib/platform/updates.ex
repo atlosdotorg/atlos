@@ -44,6 +44,7 @@ defmodule Platform.Updates do
       :user,
       :media_version,
       :api_token,
+      :oauth_client,
       media: [:project]
     ])
   end

@@ -25,7 +25,7 @@ defmodule PlatformWeb.AdminlandLive.SecurityLive do
   def handle_event("reset_sessions", _params, socket) do
     Auditor.log(:reset_all_sessions, %{}, socket)
 
-    Platform.Accounts.delete_all_session_tokens()
+    Platform.Accounts.end_all_access()
 
     {:noreply, socket |> redirect(to: Routes.adminland_index_path(socket, :security))}
   end
@@ -142,7 +142,9 @@ defmodule PlatformWeb.AdminlandLive.SecurityLive do
               <div class="md:flex items-center justify-between">
                 <div>
                   <p class="sec-head">Reset All Sessions</p>
-                  <p class="sec-subhead">In an emergency, you can easily log everyone out.</p>
+                  <p class="sec-subhead">
+                    In an emergency, you can easily log everyone out. This also disconnects their connected agents, but not project API tokens.
+                  </p>
                 </div>
                 <button
                   class="button ~critical @high"

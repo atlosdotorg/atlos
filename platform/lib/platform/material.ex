@@ -189,6 +189,7 @@ defmodule Platform.Material do
         :user,
         :media_version,
         :api_token,
+        :oauth_client,
         media: [:project]
       ]
     )
@@ -334,13 +335,33 @@ defmodule Platform.Material do
     |> Repo.insert()
   end
 
+  @doc """
+  Creates a media, recording who created it.
+
+  Options:
+    * :post_updates - whether to add the creation to the media's feed (default: true)
+    * :attributes - the attributes that `attrs` sets. Pass these for input that didn't come from our
+      own forms, since the creation changeset only validates some of the core attributes. (default: [])
+  """
   def create_media_audited(user_or_token, attrs \\ %{}, opts \\ [])
       when is_struct(user_or_token, User) or is_struct(user_or_token, APIToken) do
     changeset =
       %Media{}
       |> Media.changeset(attrs, user_or_token)
+      |> validate_new_attributes(attrs, user_or_token, Keyword.get(opts, :attributes, []))
 
     cond do
+      # Outside of normal mode, nobody can post updates, so the creation couldn't be recorded.
+      # Every attribute also fails its permission check, so report only the actual reason.
+      Keyword.get(opts, :post_updates, true) and
+          Platform.Security.get_security_mode_state() != :normal ->
+        {:error,
+         %{clear_project_attribute_errors(changeset) | errors: []}
+         |> Ecto.Changeset.add_error(
+           :project_id,
+           "Atlos is in read-only mode, so incidents can't be created right now."
+         )}
+
       !changeset.valid? ->
         {:error, changeset}
 
@@ -408,6 +429,37 @@ defmodule Platform.Material do
           media
         end)
     end
+  end
+
+  # Keep the values themselves, so that forms still show what was typed
+  defp clear_project_attribute_errors(changeset) do
+    Ecto.Changeset.update_change(changeset, :project_attributes, fn values ->
+      Enum.map(values, &%{&1 | errors: [], valid?: true})
+    end)
+  end
+
+  # Validate core attributes in the same way as when updating them. Project attributes are already
+  # validated by the creation changeset, and assignees can't be set there.
+  defp validate_new_attributes(changeset, attrs, user_or_token, attributes) do
+    attributes =
+      Enum.reject(
+        attributes,
+        &(&1.schema_field == :project_attributes or &1.deprecated == true or
+            &1.type == :multi_users)
+      )
+
+    actor = if is_struct(user_or_token, User), do: :user, else: :api_token
+
+    %Media{project_id: Ecto.Changeset.get_field(changeset, :project_id)}
+    |> change_media_attributes(attributes, attrs, [
+      {actor, user_or_token},
+      {:verify_change_exists, false}
+    ])
+    |> Map.get(:errors)
+    |> Enum.reject(fn {field, _} -> Keyword.has_key?(changeset.errors, field) end)
+    |> Enum.reduce(changeset, fn {field, {message, keys}}, changeset ->
+      Ecto.Changeset.add_error(changeset, field, message, keys)
+    end)
   end
 
   def find_raw_slug(slug) do
@@ -1668,6 +1720,11 @@ defmodule Platform.Material do
         existing_map \\ %{}
       ) do
     case attribute.schema_field do
+      # The location attribute's changeset reads a "latitude, longitude" string
+      # from "location", not from its schema field.
+      :attr_geolocation ->
+        Map.put(existing_map, "location", value)
+
       :project_attributes ->
         existing = existing_map["project_attributes"] || %{}
 

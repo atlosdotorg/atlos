@@ -47,6 +47,10 @@ defmodule Platform.Updates.Update do
     belongs_to(:media_version, Platform.Material.MediaVersion, type: :binary_id)
     belongs_to(:api_token, Platform.API.APIToken, type: :binary_id)
 
+    # The OAuth client that the user acted through, if any (e.g. an AI agent
+    # connected over MCP); the update is still attributed to the user.
+    belongs_to(:oauth_client, Platform.OAuth.Client, type: :binary_id)
+
     # Computed tsvector field "searchable"; we tell Ecto it's an array of maps so we can use it in queries
     field(:searchable, {:array, :map}, load_in_query: false)
 
@@ -66,6 +70,7 @@ defmodule Platform.Updates.Update do
 
     update
     |> raw_changeset(hydrated_attrs, opts)
+    |> put_change(:oauth_client_id, user && user.acting_via_oauth_client_id)
     |> validate_access(user, media)
     |> validate_access(api_token, media)
   end
@@ -87,7 +92,7 @@ defmodule Platform.Updates.Update do
       ])
       |> then(fn cs ->
         if Keyword.get(opts, :cast_sensitive_data, false) do
-          cs |> cast(attrs, [:hidden, :inserted_at])
+          cs |> cast(attrs, [:hidden, :inserted_at, :oauth_client_id])
         else
           cs
         end
@@ -107,6 +112,7 @@ defmodule Platform.Updates.Update do
       |> assoc_constraint(:media)
       |> assoc_constraint(:media_version)
       |> assoc_constraint(:api_token)
+      |> assoc_constraint(:oauth_client)
       |> validate_explanation()
 
     search_metadata =
@@ -175,6 +181,8 @@ defmodule Platform.Updates.Update do
 end
 
 defimpl Jason.Encoder, for: Platform.Updates.Update do
+  alias Platform.OAuth.Client
+
   def encode(value, opts) do
     Jason.Encode.map(
       Map.take(value, [
@@ -189,14 +197,18 @@ defimpl Jason.Encoder, for: Platform.Updates.Update do
         :attachments,
         :user_id,
         :api_token_id,
+        :oauth_client_id,
         :media_version_id,
         :modified_attribute
       ])
       |> Enum.into(%{}, fn
+        {key, nil} when key in [:old_value, :new_value] ->
+          {key, nil}
+
         {key, value} when key in [:old_value, :new_value] ->
           case Jason.decode(value) do
-            {:ok, v} -> {:new_value, v}
-            {:error, _} -> {:new_value, value}
+            {:ok, v} -> {key, v}
+            {:error, _} -> {key, value}
           end
 
         {key, %Ecto.Association.NotLoaded{}} ->
@@ -205,6 +217,13 @@ defimpl Jason.Encoder, for: Platform.Updates.Update do
         {key, value} ->
           {key, value}
       end)
+      |> Map.put(
+        :oauth_client_name,
+        case value.oauth_client do
+          %Client{} = client -> Client.display_name(client)
+          _ -> nil
+        end
+      )
       |> Map.put(
         :attachment_urls,
         value.attachments

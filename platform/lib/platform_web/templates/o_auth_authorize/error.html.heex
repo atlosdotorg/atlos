@@ -1,0 +1,15 @@
+<section class="flex flex-col items-center gap-4">
+  <Heroicons.exclamation_triangle class="h-12 w-12 text-critical-500" />
+  <div class="prose prose-sm text-center">
+    <p><%= @message %></p>
+    <p>
+      Try connecting again from the agent. If the problem continues, contact its developer.
+    </p>
+  </div>
+  <div class="flex gap-4">
+    <a href="/" class="base-button">Return home</a>
+    <a :if={@return_url} href={@return_url} class="base-button">
+      Return to <%= redirect_destination(@return_url) %>
+    </a>
+  </div>
+</section>

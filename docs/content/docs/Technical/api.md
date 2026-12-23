@@ -59,7 +59,17 @@ requests.get(
 Paginate using the `cursor` query parameter, whose value is provided by the `next` and `previous` keys in the response. Results are available under the `results` key.
 
 ## API Endpoints
-The Atlos API supports `GET` and `POST` endpoints. All `GET` endpoints return 30 results at a time. 
+The Atlos API supports `GET` and `POST` endpoints. All paginated `GET` endpoints return up to 100 results at a time. 
+
+### Get project information and attribute definitions
+`GET /api/v2/project` returns the project associated with your API token, including the full list of its attribute definitions. Each attribute definition includes an `id` (the value to use with the [attribute update endpoint](#update-an-incidents-attributes)), a human-readable `name`, a `type` (`select`, `multi_select`, `text`, or `date`), and the available `options` for select-type attributes. Core Atlos attributes are identified by name (e.g., `status`); attributes defined by your project are identified by UUID.
+
+```python
+requests.get(
+    f"https://platform.atlos.org/api/v2/project",
+    headers={"Authorization": f"Bearer {api_token}"}
+)
+```
 
 ### Get all incidents in a project
 `GET /api/v2/incidents` returns all incidents in a project.
@@ -145,6 +155,7 @@ requests.post(
 ### Get updates and comments
 `GET /api/v2/updates` returns all updates (including comments) in a project. 
 - **Sort—** Most recent updates are listed first. 
+- **Agents—** If a user made an update through a connected agent (see [MCP]({{< relref "mcp.md" >}})), `oauth_client_id` is set, and `oauth_client_name` is the agent's name if it gave one. The update's `user` is still the person it acted for.
 - **Filter—** To see updates for a specific incident, append the `slug` query parameter to the endpoint (e.g., `/api/v2/updates?slug=incident-slug`). The slug is the last part of the URL for the incident, and is also available in the ‘slug’ field of the incident object returned by other endpoints.
 
 ```python
