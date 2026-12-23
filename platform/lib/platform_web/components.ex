@@ -2155,7 +2155,11 @@ defmodule PlatformWeb.Components do
       <span class="inline-flex flex-wrap gap-1">
         <%= case @attr.type do %>
           <% :text -> %>
-            <.text_diff old={@old_val} new={@new_val} label={@label} />
+            <.text_diff
+              old={Platform.Utils.format_text(@old_val)}
+              new={Platform.Utils.format_text(@new_val)}
+              label={@label}
+            />
           <% :select -> %>
             <.list_diff old={[@old_val]} new={[@new_val]} label={@label} />
           <% :multi_select -> %>
@@ -3585,9 +3589,16 @@ defmodule PlatformWeb.Components do
           </p>
           <%= case @attr.input_type || :textarea do %>
             <% :textarea -> %>
-              <%= textarea(@f, @schema_field, rows: 3, phx_debounce: "blur") %>
+              <%= textarea(@f, @schema_field,
+                rows: 3,
+                phx_debounce: "blur",
+                value: Platform.Utils.format_text(input_value(@f, @schema_field))
+              ) %>
             <% :short_text -> %>
-              <%= text_input(@f, @schema_field, phx_debounce: "blur") %>
+              <%= text_input(@f, @schema_field,
+                phx_debounce: "blur",
+                value: Platform.Utils.format_text(input_value(@f, @schema_field))
+              ) %>
           <% end %>
           <%= error_tag(@f, @schema_field) %>
         <% :select -> %>
@@ -3740,6 +3751,7 @@ defmodule PlatformWeb.Components do
           </p>
           <div class="flex items-center gap-2 ts-ignore apply-a17t-fields">
             <%= date_input(@f, @schema_field,
+              value: Platform.Utils.format_text(input_value(@f, @schema_field)),
               "x-ref": "date_input",
               class: "base-button",
               phx_debounce: "blur"

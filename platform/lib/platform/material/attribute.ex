@@ -655,7 +655,7 @@ defmodule Platform.Material.Attribute do
     * :verify_change_exists - whether to verify that the change exists (default: true)
     * :changeset - an existing changeset to add to (default: nil)
     * :project_attribute - the project attribute to use (default: nil) (required for project attributes)
-    * :allow_invalid_selects - whether to allow invalid values in selects (default: false)
+    * :allow_invalid_selects - whether to allow invalid values in selects, and project attribute values of the wrong type (default: false)
   """
   def changeset(
         %Media{} = media,
@@ -672,7 +672,7 @@ defmodule Platform.Material.Attribute do
     (changeset || media)
     |> cast(%{}, [])
     |> populate_virtual_data(attribute)
-    |> cast_attribute(attribute, attrs, media.id)
+    |> cast_attribute(attribute, attrs, media.id, opts)
     |> validate_attribute(attribute, media, opts)
     |> cast_and_validate_virtual_explanation(attrs, attribute)
     |> update_from_virtual_data(attribute)
@@ -943,7 +943,7 @@ defmodule Platform.Material.Attribute do
     end
   end
 
-  defp cast_attribute(media_or_changeset, %Attribute{} = attribute, attrs, media_id) do
+  defp cast_attribute(media_or_changeset, %Attribute{} = attribute, attrs, media_id, opts) do
     # Casts the given attribute in the Media changeset from the given attrs.
 
     if attribute.deprecated == true do
@@ -974,6 +974,7 @@ defmodule Platform.Material.Attribute do
         true ->
           changeset
           |> cast(attrs, [attribute.schema_field])
+          |> verify_project_attribute_type(attribute, opts)
       end
     end)
     |> then(fn changeset ->
@@ -997,6 +998,33 @@ defmodule Platform.Material.Attribute do
       )
     end)
   end
+
+  # The values of project attributes are stored as arbitrary JSON, so unlike for core attributes, Ecto
+  # doesn't check them when casting. Here, we apply the check that the equivalent core type would.
+  defp verify_project_attribute_type(
+         changeset,
+         %Attribute{schema_field: :value} = attribute,
+         opts
+       ) do
+    type =
+      case attribute.type do
+        :date -> :date
+        :multi_select -> {:array, :string}
+        _ -> :string
+      end
+
+    with false <- Keyword.get(opts, :allow_invalid_selects, false),
+         {:ok, value} <- fetch_change(changeset, :value),
+         :error <- Ecto.Type.cast(type, value) do
+      changeset
+      |> delete_change(:value)
+      |> add_error(:value, "is invalid", type: type, validation: :cast)
+    else
+      _ -> changeset
+    end
+  end
+
+  defp verify_project_attribute_type(changeset, _attribute, _opts), do: changeset
 
   defmemo get_custom_attribute_options(name) do
     # TODO: Remove this -- it's a temporary hack to allow us to add options to attributes without
