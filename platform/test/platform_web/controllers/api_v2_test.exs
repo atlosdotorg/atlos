@@ -711,8 +711,7 @@ defmodule PlatformWeb.APIV2Test do
       |> post("/api/v2/incidents/new", %{"description" => "no project specified"})
 
     assert json_response(resp, 401) == %{
-             "error" =>
-               "project not found (must supply a valid project_id)"
+             "error" => "project not found (must supply a valid project_id)"
            }
   end
 
@@ -778,8 +777,7 @@ defmodule PlatformWeb.APIV2Test do
       })
 
     assert json_response(resp, 401) == %{
-             "error" =>
-               "project not found (must supply a valid project_id)"
+             "error" => "project not found (must supply a valid project_id)"
            }
   end
 
@@ -829,13 +827,7 @@ defmodule PlatformWeb.APIV2Test do
   end
 
   test "deactivated instance-wide token is rejected on writes", %{conn: _conn} do
-    # Note: `APIToken.changeset/2` runs `put_change(:value, generate_secure_code())`
-    # unconditionally, so any update — including deactivation — rotates the
-    # secret. The original token value therefore fails at the auth plug
-    # ("invalid token or token not found") rather than reaching the
-    # permission layer's `is_active` check. Either rejection is acceptable;
-    # this test pins the end-to-end behavior so a regression that leaves
-    # deactivated tokens valid would be caught regardless of which layer fires.
+    # The auth plug rejects inactive tokens before they reach the permission layer.
     project = project_fixture()
     media = media_fixture(%{project_id: project.id})
     token = api_token_fixture_instance_wide_v2()
@@ -1034,5 +1026,69 @@ defmodule PlatformWeb.APIV2Test do
       |> get("/api/v2/updates", %{"slug" => media_b.slug})
 
     assert json_response(resp, 401) == %{"error" => "media not found"}
+  end
+
+  test "deactivated tokens are rejected on every read endpoint", %{conn: _conn} do
+    media = media_fixture()
+    v2_paths = ["/api/v2/incidents", "/api/v2/source_material", "/api/v2/updates"]
+
+    for {token, paths} <- [
+          {api_token_fixture_instance_wide_v2(), v2_paths},
+          {api_token_fixture(%{project_id: media.project_id}), v2_paths},
+          {creatorless_legacy_token_fixture(), ["/api/v1/media", "/api/v1/media_versions"]}
+        ] do
+      request = fn path ->
+        build_conn() |> put_req_header("authorization", "Bearer " <> token.value) |> get(path)
+      end
+
+      for path <- paths, do: assert(json_response(request.(path), 200))
+
+      {:ok, deactivated} = Platform.API.deactivate_api_token(token)
+      # The secret is unchanged, so this exercises the `is_active` check itself.
+      assert deactivated.value == token.value
+
+      for path <- paths do
+        assert json_response(request.(path), 401) == %{
+                 "error" => "invalid token or token not found"
+               }
+      end
+    end
+  end
+
+  test "using a token records when it was last used and keeps it working", %{conn: _conn} do
+    token = api_token_fixture_instance_wide_v2()
+    assert is_nil(token.last_used)
+
+    for _ <- 1..2 do
+      build_conn()
+      |> put_req_header("authorization", "Bearer " <> token.value)
+      |> get("/api/v2/incidents")
+      |> json_response(200)
+    end
+
+    assert Platform.API.get_api_token!(token.id).last_used == Date.utc_today()
+  end
+
+  test "instance-wide token gets a clear error for a malformed project_id", %{conn: _conn} do
+    token = api_token_fixture_instance_wide_v2()
+
+    for project_id <- ["not-a-uuid", "", 42, ["a"], %{"a" => "b"}] do
+      resp =
+        build_conn()
+        |> put_req_header("authorization", "Bearer " <> token.value)
+        |> put_req_header("content-type", "application/json")
+        |> post(
+          "/api/v2/incidents/new",
+          Jason.encode!(%{
+            "project_id" => project_id,
+            "description" => "a test description",
+            "sensitive" => ["Not Sensitive"]
+          })
+        )
+
+      assert json_response(resp, 401) == %{
+               "error" => "project not found (must supply a valid project_id)"
+             }
+    end
   end
 end

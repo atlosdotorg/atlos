@@ -109,7 +109,7 @@ defmodule Platform.API do
     # If the `last_used` date is today, then we don't need to update it.
     if api_token.last_used != Date.utc_today() do
       api_token
-      |> APIToken.changeset(%{last_used: Date.utc_today()})
+      |> APIToken.last_used_changeset(Date.utc_today())
       |> Repo.update()
     else
       {:ok, api_token}
@@ -163,7 +163,7 @@ defmodule Platform.API do
   """
   def deactivate_api_token(%APIToken{} = api_token) do
     api_token
-    |> APIToken.changeset(%{is_active: false})
+    |> APIToken.deactivate_changeset()
     |> Repo.update()
   end
 

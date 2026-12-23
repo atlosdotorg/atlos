@@ -6,7 +6,8 @@ defmodule PlatformWeb.APIAuth do
 
   def check_api_token(conn, _opts) do
     with ["Bearer " <> provided] <- get_req_header(conn, "authorization"),
-         token when not is_nil(token) <- API.get_api_token_by_value(provided) do
+         %API.APIToken{is_active: true} = token <- API.get_api_token_by_value(provided),
+         {:ok, token} <- API.mark_api_token_used(token) do
       conn |> assign(:token, token)
     else
       _ ->

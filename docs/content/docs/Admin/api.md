@@ -29,7 +29,11 @@ Atlos has three kinds of API tokens:
 4. Give the token a name and description, and select the permissions (`read`, `comment`, `edit`) you want it to have.
 5. Click **Create API Token**.
 
-The token's secret value is shown exactly once — store it somewhere safe. You can revoke a token at any time from the API Access page.
+The token's secret value is shown exactly once — store it somewhere safe. You can deactivate a token at any time from the API Access page; deactivated tokens stop working immediately and can't be reactivated.
+
+{{< callout type="warning" >}}
+**Tokens outlive their creator's admin status.** Removing someone's admin role doesn't deactivate the instance-wide tokens they created. When an admin steps down, review the API Access page and deactivate any tokens they created or had access to.
+{{< /callout >}}
 
 ## Using an instance-wide token
 

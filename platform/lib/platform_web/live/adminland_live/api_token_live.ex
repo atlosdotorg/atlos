@@ -30,7 +30,7 @@ defmodule PlatformWeb.AdminlandLive.APITokenLive do
          {:ok, _} <- API.deactivate_api_token(token) do
       Auditor.log(
         :api_token_deactivated,
-        %{description: token.description},
+        APIToken.audit_metadata(token),
         socket.assigns.parent_socket
       )
 

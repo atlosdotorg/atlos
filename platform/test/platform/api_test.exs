@@ -198,6 +198,34 @@ defmodule Platform.APITest do
       refute token.is_legacy
     end
 
+    test "deactivate_api_token/1 works for legacy tokens without a creator" do
+      token = creatorless_legacy_token_fixture()
+
+      assert {:ok, deactivated} = API.deactivate_api_token(token)
+      refute deactivated.is_active
+      refute API.get_api_token!(token.id).is_active
+    end
+
+    test "updating, using, or deactivating a token does not change its secret" do
+      token = api_token_fixture()
+
+      assert {:ok, updated} = API.update_api_token(token, %{description: "new description"})
+      assert {:ok, used} = API.mark_api_token_used(updated)
+      assert used.last_used == Date.utc_today()
+      assert {:ok, _} = API.deactivate_api_token(used)
+
+      assert API.get_api_token!(token.id).value == token.value
+    end
+
+    test "audit_metadata/1 identifies the token without leaking its secret" do
+      token = api_token_fixture_instance_wide_v2()
+      metadata = APIToken.audit_metadata(token)
+
+      assert %{token_id: id, name: "some name", permissions: [:read, :comment, :edit]} = metadata
+      assert id == token.id
+      refute token.value in Map.values(metadata)
+    end
+
     test "deactivated tokens cannot be reactivated" do
       token = api_token_fixture_instance_wide_v2()
       {:ok, deactivated} = API.deactivate_api_token(token)

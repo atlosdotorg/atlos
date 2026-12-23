@@ -63,4 +63,18 @@ defmodule Platform.APIFixtures do
     {:ok, api_token} = Platform.API.create_api_token(nil, admin, full_attrs)
     api_token
   end
+
+  @doc """
+  Generate a legacy v1 api_token as they existed before tokens had creators or
+  permissions. Inserted directly, since such tokens can no longer be created.
+  """
+  def creatorless_legacy_token_fixture() do
+    Platform.Repo.insert!(%Platform.API.APIToken{
+      name: "Unnamed Token",
+      description: "old legacy token",
+      value: Platform.Utils.generate_secure_code(),
+      is_legacy: true,
+      permissions: []
+    })
+  end
 end

@@ -29,7 +29,7 @@ defmodule PlatformWeb.AdminlandLive.APITokenCreateLive do
     with {:ok, value} <- API.create_api_token(nil, current_user, params, legacy: false) do
       Auditor.log(
         :api_token_created,
-        %{description: value.description},
+        API.APIToken.audit_metadata(value),
         socket.assigns.parent_socket
       )
 

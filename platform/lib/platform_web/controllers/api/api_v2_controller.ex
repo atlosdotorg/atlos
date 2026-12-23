@@ -65,9 +65,12 @@ defmodule PlatformWeb.APIV2Controller do
   end
 
   # Project-scoped tokens always operate on their own project; instance-wide tokens use the supplied fallback id.
+  # The fallback id may come straight from the request, so malformed ids are treated as not found.
   defp target_project(%Platform.API.APIToken{} = token, fallback_id) do
-    id = token.project_id || fallback_id
-    id && Projects.get_project(id)
+    case Ecto.UUID.cast(token.project_id || fallback_id) do
+      {:ok, id} -> Projects.get_project(id)
+      :error -> nil
+    end
   end
 
   def media_versions(conn, params) do
