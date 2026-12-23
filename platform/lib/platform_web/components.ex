@@ -1442,9 +1442,96 @@ defmodule PlatformWeb.Components do
     assigns =
       assign(assigns, children: children, value: Material.get_attribute_value(media, attr))
 
-    ~H"""
-    <div class="table-value" phx-no-format><.attr_entry_compact attr={@attr} value={@value} label="" media={@media} membership={@membership} current_user={@current_user} /><%= for {child, value} <- @children do %> <.attr_entry_compact attr={child} value={value} label={child.label} media={@media} membership={@membership} current_user={@current_user} /><% end %></div>
-    """
+    # Almost all values are on their own, so they don't need an element to separate them from others
+    if children == [] do
+      ~H"""
+      <div class="table-value" phx-no-format><.attr_value_compact attr={@attr} value={@value} media={@media} membership={@membership} current_user={@current_user} /></div>
+      """
+    else
+      ~H"""
+      <div class="table-value" phx-no-format><.attr_entry_compact attr={@attr} value={@value} label="" media={@media} membership={@membership} current_user={@current_user} /><%= for {child, value} <- @children do %> <.attr_entry_compact attr={child} value={value} label={child.label} media={@media} membership={@membership} current_user={@current_user} /><% end %></div>
+      """
+    end
+  end
+
+  # Text and options, which are what most of the table consists of. Everything else is an
+  # `attr_entry_compact`.
+  defp attr_value_compact(%{attr: attr, value: value} = assigns) do
+    can_view =
+      assigns.membership == :ignore or
+        Permissions.can_view_attribute?(
+          assigns.current_user,
+          assigns.media,
+          attr,
+          assigns.membership
+        )
+
+    cond do
+      not can_view or value in [nil, [], ""] ->
+        ~H"""
+        <.attr_entry_compact
+          attr={@attr}
+          value={@value}
+          label=""
+          media={@media}
+          membership={@membership}
+          current_user={@current_user}
+        />
+        """
+
+      attr.type == :text ->
+        full = String.replace(value, "\n", "")
+        text = Utils.truncate(full, 80)
+        start = if text == full, do: text, else: String.replace_suffix(text, "...", "")
+
+        if Utils.plain_text?(start) do
+          assigns = assign(assigns, :text, if(text == full, do: text, else: start <> "…"))
+
+          ~H"""
+          <span class="value-text" phx-no-format><%= @text %></span>
+          """
+        else
+          ~H"""
+          <.attr_entry_compact
+            attr={@attr}
+            value={@value}
+            label=""
+            media={@media}
+            membership={@membership}
+            current_user={@current_user}
+          />
+          """
+        end
+
+      attr.type in [:select, :multi_select] and attr.name not in [:status, :sensitive] ->
+        values = if attr.type == :multi_select, do: value, else: [value]
+
+        assigns =
+          assign(assigns,
+            item: hd(values),
+            others: length(values) - 1,
+            tone: Attribute.attr_color(attr.name, value)
+          )
+
+        ~H"""
+        <span class={"chip " <> @tone} phx-no-format><%= @item %></span><small
+          :if={@others > 0}
+          phx-no-format
+        >+ <%= @others %></small>
+        """
+
+      true ->
+        ~H"""
+        <.attr_entry_compact
+          attr={@attr}
+          value={@value}
+          label=""
+          media={@media}
+          membership={@membership}
+          current_user={@current_user}
+        />
+        """
+    end
   end
 
   defp attr_entry_compact(%{attr: attr, value: value} = assigns) do
