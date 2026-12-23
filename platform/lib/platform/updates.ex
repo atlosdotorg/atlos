@@ -475,6 +475,13 @@ defmodule Platform.Updates do
   end
 
   @doc """
+  Whether the given user has posted any updates (including hidden ones) on the media.
+  """
+  def has_interacted?(%Media{} = media, %User{} = user) do
+    Repo.exists?(from(u in Update, where: u.media_id == ^media.id and u.user_id == ^user.id))
+  end
+
+  @doc """
   Optimistically subscribe the given user to the media if the user has no
   interactions with the media yet.
   """

@@ -63,4 +63,113 @@ defmodule PlatformWeb.MediaLive.IndexTest do
       refute connected_html =~ other.slug
     end
   end
+
+  describe "bulk actions" do
+    defp bulk(view, event, selection, params) do
+      render_click(view, event, Map.put(params, "selection", Jason.encode!(selection)))
+      render_async(view, 5_000)
+    end
+
+    defp reload(media), do: Platform.Repo.get!(Material.Media, media.id)
+
+    test "apply a tag to the selected incidents, keeping their current tags", context do
+      %{conn: conn, media: media, other: other} = context
+
+      # Only managers can edit tags
+      {:ok, _} =
+        Platform.Projects.get_project_membership_by_user_and_project_id(
+          context.user,
+          media.project_id
+        )
+        |> Platform.Projects.update_project_membership(%{role: :manager})
+
+      # Memberships are cached for a few seconds
+      Memoize.invalidate(Platform.Projects)
+
+      {:ok, view, _html} = live(conn, "/incidents?display=table&project_id=#{media.project_id}")
+
+      # Someone else adds a tag after the page was loaded
+      {:ok, _} = Material.update_media(media, %{attr_tags: ["theirs"]})
+
+      html = bulk(view, "bulk_apply_tag", [media.id], %{"tag" => "ours"})
+      assert html =~ "Applied the tag ours."
+
+      assert reload(media).attr_tags == ["theirs", "ours"]
+      assert reload(other).attr_tags == nil
+
+      assert [update] = Platform.Updates.get_updates_for_media(media)
+      assert update.user_id == context.user.id
+    end
+
+    test "select all covers the matching incidents that the user can see", context do
+      %{conn: conn, media: media, other: other} = context
+      hidden = media_fixture(%{project_id: media.project_id, attr_restrictions: ["Hidden"]})
+      deleted = media_fixture(%{project_id: media.project_id, deleted: true})
+      inaccessible = media_fixture()
+      completed = media_fixture(%{project_id: media.project_id, attr_status: "In Progress"})
+
+      {:ok, view, _html} = live(conn, "/incidents?display=table&attr_status[]=To+Do")
+      bulk(view, "bulk_apply_status", %{"all" => true}, %{"status" => "Ready for Review"})
+
+      for m <- [media, other], do: assert(reload(m).attr_status == "Ready for Review")
+      for m <- [hidden, deleted, inaccessible], do: assert(reload(m).attr_status == "To Do")
+      assert reload(completed).attr_status == "In Progress"
+    end
+
+    test "ignore incidents that aren't on the page or are no longer visible", context do
+      %{conn: conn, media: media, other: other} = context
+      inaccessible = media_fixture()
+      {:ok, view, _html} = live(conn, "/incidents?display=table&project_id=#{media.project_id}")
+
+      {:ok, _} = Material.update_media(other, %{attr_restrictions: ["Hidden"]})
+
+      html =
+        bulk(view, "bulk_apply_status", [media.id, other.id, inaccessible.id], %{
+          "status" => "In Progress"
+        })
+
+      assert html =~ ~r/1\s+incident was\s+modified, and\s+1\s+incident was\s+skipped/
+      assert reload(media).attr_status == "In Progress"
+      assert reload(other).attr_status == "To Do"
+      assert reload(inaccessible).attr_status == "To Do"
+    end
+
+    test "copy incidents to another project", %{conn: conn, media: media, user: user} do
+      # In tests, emails are delivered as messages to the process that sends them (i.e., the LiveView)
+      user
+      |> Ecto.Changeset.change(send_mention_notification_emails: false)
+      |> Platform.Repo.update!()
+
+      destination = Platform.ProjectsFixtures.project_fixture()
+
+      {:ok, _} =
+        Platform.Projects.create_project_membership(%{
+          project_id: destination.id,
+          username: user.username,
+          role: :owner
+        })
+
+      {:ok, _} = Material.update_media(media, %{attr_tags: ["a tag"]})
+
+      {:ok, _} =
+        Material.create_media_version(media, %{
+          upload_type: :direct,
+          status: :pending,
+          source_url: "https://example.com/a"
+        })
+
+      {:ok, view, _html} = live(conn, "/incidents?display=table&project_id=#{media.project_id}")
+      bulk(view, "bulk_copy_to_project", [media.id], %{"project-id" => destination.id})
+
+      assert [copy] =
+               Platform.Repo.all(Material.Media)
+               |> Enum.filter(&(&1.project_id == destination.id))
+               |> Platform.Repo.preload(:versions)
+
+      assert copy.slug != media.slug
+      assert copy.attr_description == media.attr_description
+      assert copy.attr_tags == ["a tag"]
+      assert [%{source_url: "https://example.com/a"}] = copy.versions
+    end
+  end
 end

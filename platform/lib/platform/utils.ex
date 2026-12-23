@@ -16,10 +16,10 @@ defmodule Platform.Utils do
   def generate_media_slug() do
     slug = for _ <- 1..6, into: "", do: <<Enum.random(~c"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ")>>
 
-    if is_nil(Platform.Material.get_full_media_by_slug(slug)) do
-      slug
-    else
+    if Platform.Repo.exists?(where(Platform.Material.Media, slug: ^slug)) do
       generate_media_slug()
+    else
+      slug
     end
   end
 

@@ -145,79 +145,94 @@ defmodule Platform.Notifications do
     |> Repo.insert()
   end
 
+  @doc """
+  Notifies everyone who should know about the update: subscribers, tagged users, and users who were
+  assigned or unassigned. Tagged users also get an email.
+  """
   def create_notifications_from_update(%Update{} = update) do
-    recipients = []
+    recipient_ids =
+      Material.get_subscriber_ids(update.media_id) ++
+        notify_tagged_users_by_email(update) ++
+        newly_assigned_or_removed_user_ids(update)
 
-    # Add people who are subscribed to the relevant media
-    recipients = recipients ++ Material.get_subscribers(Material.get_media!(update.media_id))
-
-    # Add people who are tagged
-    media = Material.get_media!(update.media_id)
-
-    tagged_users =
-      Regex.scan(Platform.Utils.get_tag_regex(), update.explanation || "")
-      |> Enum.map(&List.last(&1))
-      |> Enum.map(&Accounts.get_user_by_username(&1))
-      |> Enum.reject(&is_nil/1)
-      # Ensure all tagged users are a member of the project and can view the media
-      |> Enum.filter(fn user ->
-        Permissions.can_view_media?(user, media)
-      end)
-
-    # Send email notifications to tagged users
-    if not is_nil(update.user_id) do
-      tagger = Accounts.get_user(update.user_id)
-
-      Task.start(fn ->
-        Enum.each(tagged_users, fn user ->
-          UserNotifier.deliver_tag_notification(
-            user,
-            tagger,
-            media,
-            Router.Helpers.media_show_url(PlatformWeb.Endpoint, :show, media.slug) <>
-              "#update-#{update.id}"
-          )
-        end)
-      end)
-    end
-
-    recipients =
-      recipients ++
-        tagged_users
-
-    # Add people who are newly assigned or newly removed
-    recipients =
-      recipients ++
-        with "assignments" <- update.modified_attribute,
-             attr <- Platform.Material.Attribute.get_attribute(:assignments),
-             {:ok, old_value_map} when not is_nil(old_value_map) <-
-               update.old_value |> Jason.decode(),
-             old_value <- Map.get(old_value_map, Platform.Updates.key_for_attribute(attr)),
-             {:ok, new_value_map} when not is_nil(new_value_map) <-
-               update.new_value |> Jason.decode(),
-             new_value <- Map.get(new_value_map, Platform.Updates.key_for_attribute(attr)) do
-          added_members = MapSet.difference(MapSet.new(new_value), MapSet.new(old_value))
-
-          removed_members = MapSet.difference(MapSet.new(old_value), MapSet.new(new_value))
-
-          MapSet.union(added_members, removed_members) |> Enum.map(&Accounts.get_user!(&1))
-        else
-          _ -> []
-        end
+    now = NaiveDateTime.utc_now() |> NaiveDateTime.truncate(:second)
 
     # Deduplicate and remove source user
-    recipients = recipients |> Enum.uniq_by(& &1.id) |> Enum.filter(&(&1.id != update.user_id))
-
-    # Post the notifications
-    Enum.map(
-      recipients,
-      &create_notification(%{
+    recipient_ids
+    |> Enum.uniq()
+    |> Enum.reject(&(&1 == update.user_id))
+    |> Enum.map(
+      &%{
         type: :update,
-        user_id: &1.id,
+        read: false,
+        user_id: &1,
         media_id: update.media_id,
-        update_id: update.id
-      })
+        update_id: update.id,
+        inserted_at: now,
+        updated_at: now
+      }
     )
+    # Postgres limits the number of parameters per query
+    |> Enum.chunk_every(1000)
+    |> Enum.each(&Repo.insert_all(Notification, &1))
+  end
+
+  # Returns the IDs of the tagged users
+  defp notify_tagged_users_by_email(%Update{} = update) do
+    case Regex.scan(Platform.Utils.get_tag_regex(), update.explanation || "") do
+      [] ->
+        []
+
+      tags ->
+        media = Material.get_media_for_edit!(update.media_id)
+
+        tagged_users =
+          tags
+          |> Enum.map(&List.last(&1))
+          |> Enum.map(&Accounts.get_user_by_username(&1))
+          |> Enum.reject(&is_nil/1)
+          # Ensure all tagged users are a member of the project and can view the media
+          |> Enum.filter(fn user ->
+            Permissions.can_view_media?(user, media)
+          end)
+
+        if not is_nil(update.user_id) do
+          tagger = Accounts.get_user(update.user_id)
+
+          Task.start(fn ->
+            Enum.each(tagged_users, fn user ->
+              UserNotifier.deliver_tag_notification(
+                user,
+                tagger,
+                media,
+                Router.Helpers.media_show_url(PlatformWeb.Endpoint, :show, media.slug) <>
+                  "#update-#{update.id}"
+              )
+            end)
+          end)
+        end
+
+        Enum.map(tagged_users, & &1.id)
+    end
+  end
+
+  defp newly_assigned_or_removed_user_ids(%Update{} = update) do
+    with "assignments" <- update.modified_attribute,
+         attr <- Platform.Material.Attribute.get_attribute(:assignments),
+         {:ok, old_value_map} when not is_nil(old_value_map) <-
+           update.old_value |> Jason.decode(),
+         old_value <- Map.get(old_value_map, Platform.Updates.key_for_attribute(attr)),
+         {:ok, new_value_map} when not is_nil(new_value_map) <-
+           update.new_value |> Jason.decode(),
+         new_value <- Map.get(new_value_map, Platform.Updates.key_for_attribute(attr)) do
+      added_members = MapSet.difference(MapSet.new(new_value), MapSet.new(old_value))
+
+      removed_members = MapSet.difference(MapSet.new(old_value), MapSet.new(new_value))
+
+      MapSet.union(added_members, removed_members) |> MapSet.to_list()
+    else
+      _ -> []
+    end
   end
 
   @doc """

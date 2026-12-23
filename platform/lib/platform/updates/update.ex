@@ -1,13 +1,14 @@
 defmodule Platform.Updates.Update do
   use Ecto.Schema
   import Ecto.Changeset
+  import Ecto.Query, only: [from: 2]
   alias Platform.API.APIToken
   alias Platform.API
   alias Platform.Material.Media
   alias Platform.Accounts.User
   alias Platform.Accounts
-  alias Platform.Material
   alias Platform.Permissions
+  alias Platform.Repo
   alias Platform.Uploads
 
   @primary_key {:id, :binary_id, autogenerate: true}
@@ -65,7 +66,7 @@ defmodule Platform.Updates.Update do
       |> Map.put("media_id", media.id)
 
     update
-    |> raw_changeset(hydrated_attrs, opts)
+    |> raw_changeset(hydrated_attrs, Keyword.put(opts, :media, media))
     |> validate_access(user, media)
     |> validate_access(api_token, media)
   end
@@ -111,7 +112,7 @@ defmodule Platform.Updates.Update do
 
     search_metadata =
       if get_field(changeset, :user_id) do
-        Accounts.get_user!(get_field(changeset, :user_id)).username
+        username(get_field(changeset, :user_id), Keyword.get(opts, :user))
       else
         ""
       end <>
@@ -122,7 +123,7 @@ defmodule Platform.Updates.Update do
           ""
         end <>
         " " <>
-        Material.get_media!(get_field(changeset, :media_id)).slug
+        slug(get_field(changeset, :media_id), Keyword.get(opts, :media))
 
     changeset
     |> put_change(
@@ -130,6 +131,13 @@ defmodule Platform.Updates.Update do
       search_metadata
     )
   end
+
+  # Usernames and slugs never change, so there's no need to look them up if we have the struct at hand
+  defp username(id, %User{id: id, username: username}), do: username
+  defp username(id, _), do: Repo.one!(from(u in User, where: u.id == ^id, select: u.username))
+
+  defp slug(id, %Media{id: id, slug: slug}), do: slug
+  defp slug(id, _), do: Repo.one!(from(m in Media, where: m.id == ^id, select: m.slug))
 
   def validate_access(changeset, nil, %Media{}) do
     changeset
