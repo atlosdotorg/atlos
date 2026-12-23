@@ -1234,10 +1234,10 @@ defmodule Platform.Material do
     # This is necessary when you change an attribute from type single select to
     # type multiple select and there is already data.
     value =
-      if attr.type == :multi_select && !is_list(value) && not is_nil(value) do
-        [value]
-      else
-        value
+      cond do
+        attr.type == :multi_select && !is_list(value) && not is_nil(value) -> [value]
+        attr.type == :text -> Platform.Utils.format_text(value)
+        true -> value
       end
 
     if Keyword.get(opts, :format_dates, false) do
