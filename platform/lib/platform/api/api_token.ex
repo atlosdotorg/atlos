@@ -62,8 +62,75 @@ defmodule Platform.API.APIToken do
         []
       end
     end)
+    |> validate_project(api_token)
+    |> validate_is_legacy(api_token)
     |> assoc_constraint(:project)
     |> assoc_constraint(:creator)
-    |> put_change(:value, Platform.Utils.generate_secure_code())
+    |> put_value(api_token)
   end
+
+  @doc """
+  Changeset for deactivating a token. It deliberately skips the validations in
+  `changeset/2`: a token must always be revocable, even if it predates newer
+  requirements (e.g., old legacy tokens have no creator).
+  """
+  def deactivate_changeset(api_token), do: change(api_token, is_active: false)
+
+  @doc """
+  Changeset for recording when a token was last used.
+  """
+  def last_used_changeset(api_token, %Date{} = date), do: change(api_token, last_used: date)
+
+  # The secret is generated once, at creation; updating a token must not rotate it.
+  defp put_value(changeset, %__MODULE__{id: nil}),
+    do: put_change(changeset, :value, Platform.Utils.generate_secure_code())
+
+  defp put_value(changeset, _api_token), do: changeset
+
+  defp validate_project(changeset, api_token) do
+    case get_change(changeset, :project_id, :no_change) do
+      :no_change ->
+        changeset
+
+      _value ->
+        if api_token.id,
+          do: add_error(changeset, :project_id, "Cannot change a token's project"),
+          else: changeset
+    end
+  end
+
+  defp validate_is_legacy(changeset, api_token) do
+    case get_change(changeset, :is_legacy, :no_change) do
+      :no_change ->
+        changeset
+
+      _value ->
+        if api_token.id,
+          do: add_error(changeset, :is_legacy, "Cannot change a token's legacy status"),
+          else: changeset
+    end
+  end
+
+  @doc """
+  Metadata identifying a token in the audit log. Never includes the secret.
+  """
+  def audit_metadata(%__MODULE__{} = token) do
+    %{
+      token_id: token.id,
+      name: token.name,
+      description: token.description,
+      permissions: token.permissions,
+      is_legacy: token.is_legacy,
+      project_id: token.project_id
+    }
+  end
+
+  @doc """
+  An admin-managed token is one that surfaces in Adminland: legacy v1 tokens
+  and instance-wide v2 tokens (no project). Project-scoped tokens are managed
+  by their project's owners and excluded.
+  """
+  def admin_managed?(%__MODULE__{is_legacy: true}), do: true
+  def admin_managed?(%__MODULE__{project_id: nil}), do: true
+  def admin_managed?(%__MODULE__{}), do: false
 end

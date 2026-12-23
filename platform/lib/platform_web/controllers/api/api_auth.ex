@@ -6,7 +6,8 @@ defmodule PlatformWeb.APIAuth do
 
   def check_api_token(conn, _opts) do
     with ["Bearer " <> provided] <- get_req_header(conn, "authorization"),
-         token when not is_nil(token) <- API.get_api_token_by_value(provided) do
+         %API.APIToken{is_active: true} = token <- API.get_api_token_by_value(provided),
+         {:ok, token} <- API.mark_api_token_used(token) do
       conn |> assign(:token, token)
     else
       _ ->
@@ -28,8 +29,8 @@ defmodule PlatformWeb.APIAuth do
     end
   end
 
-  def require_project_scoped_token(conn, _opts) do
-    if !is_nil(conn.assigns.token.project_id) and !conn.assigns.token.is_legacy do
+  def require_v2_token(conn, _opts) do
+    if not conn.assigns.token.is_legacy do
       conn
     else
       conn
