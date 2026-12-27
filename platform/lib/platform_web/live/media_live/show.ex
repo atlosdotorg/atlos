@@ -278,7 +278,7 @@ defmodule PlatformWeb.MediaLive.Show do
      )}
   end
 
-  def handle_info({:version_creation_failed, _changeset}, socket) do
+  def handle_info(:version_creation_failed, socket) do
     {:noreply,
      socket
      |> put_flash(:error, "Unable to process the given media. Please try again.")

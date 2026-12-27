@@ -122,6 +122,11 @@ defmodule PlatformWeb.MediaLive.UploadVersionLive do
 
       pid = self()
 
+      # The task must not refer to the socket or the changeset. Both contain the incident with all of its
+      # updates, which would be copied into the task's memory.
+      %{current_user: user, media: %{id: media_id, slug: slug}} = socket.assigns
+      audit_context = %{assigns: Map.take(socket.assigns, [:current_user, :remote_ip])}
+
       Task.start(fn ->
         try do
           artifact_id = Ecto.UUID.generate()
@@ -134,8 +139,8 @@ defmodule PlatformWeb.MediaLive.UploadVersionLive do
           # Update the media version
           {:ok, version} =
             Material.create_media_version_audited(
-              socket.assigns.media,
-              socket.assigns.current_user,
+              Material.get_media_for_edit!(media_id),
+              user,
               Map.merge(params, %{
                 "artifacts" => [
                   %{
@@ -154,8 +159,8 @@ defmodule PlatformWeb.MediaLive.UploadVersionLive do
 
           Auditor.log(
             :media_version_uploaded,
-            Map.merge(params, %{media_slug: socket.assigns.media.slug}),
-            socket
+            Map.merge(params, %{media_slug: slug}),
+            audit_context
           )
 
           send(pid, {:version_add_complete, version})
@@ -163,11 +168,11 @@ defmodule PlatformWeb.MediaLive.UploadVersionLive do
           error ->
             Auditor.log(
               :direct_media_version_processing_failure,
-              Map.merge(params, %{media_slug: socket.assigns.media.slug, error: inspect(error)}),
-              socket
+              Map.merge(params, %{media_slug: slug, error: inspect(error)}),
+              audit_context
             )
 
-            send(pid, {:version_creation_failed, changeset})
+            send(pid, :version_creation_failed)
         end
       end)
 

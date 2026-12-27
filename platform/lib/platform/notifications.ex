@@ -122,7 +122,8 @@ defmodule Platform.Notifications do
   end
 
   def mark_notifications_as_read(%User{} = user, media \\ nil) do
-    base = from(n in Notification, where: n.user_id == ^user.id)
+    # Users can have many thousands of notifications, so we must not rewrite those that are already read
+    base = from(n in Notification, where: n.user_id == ^user.id and not n.read)
     base = if media, do: base |> where([n], n.media_id == ^media.id), else: base
     Repo.update_all(base, set: [read: true])
   end

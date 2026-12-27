@@ -72,6 +72,58 @@ defmodule PlatformWeb.MediaLive.ShowTest do
     on_exit(fn -> System.put_env("MIX_ENV", "test") end)
   end
 
+  describe "uploading media" do
+    defp upload(view, name, type) do
+      form = "form[id^=media-upload-]"
+
+      view
+      |> file_input(form, :media_upload, [
+        %{name: name, content: "just some text", type: type}
+      ])
+      |> render_upload(name)
+
+      view
+      |> form(form, media_version: %{source_url: "https://example.com/upload"})
+      |> render_submit()
+    end
+
+    defp await_upload(view, attempts \\ 100) do
+      html = render(view)
+
+      cond do
+        html =~ "Atlos will archive and process" or html =~ "Unable to process" -> html
+        attempts == 0 -> flunk("The upload did not finish")
+        true -> Process.sleep(20) && await_upload(view, attempts - 1)
+      end
+    end
+
+    test "adds a version with the uploaded file", %{conn: conn, project: project, media: media} do
+      user = member(project, :editor)
+      {:ok, view, _} = conn |> log_in_user(user) |> live("/incidents/#{media.slug}/upload")
+
+      upload(view, "notes.txt", "text/plain")
+      assert await_upload(view) =~ "Atlos will archive and process"
+
+      assert [version] = Material.get_media!(media.id).versions
+      assert version.upload_type == :user_provided
+      assert version.source_url == "https://example.com/upload"
+      assert [%{mime_type: "text/plain", file_size: 14}] = version.artifacts
+
+      assert [%{type: :upload_version, user_id: user_id}] = Material.get_media!(media.id).updates
+      assert user_id == user.id
+    end
+
+    test "shows an error if the file can't be processed", %{conn: conn, project: p, media: media} do
+      {:ok, view, _} =
+        conn |> log_in_user(member(p, :editor)) |> live("/incidents/#{media.slug}/upload")
+
+      # We generate thumbnails of photos, which isn't possible for this file
+      upload(view, "photo.png", "image/png")
+      assert await_upload(view) =~ "Unable to process"
+      assert Material.get_media!(media.id).versions == []
+    end
+  end
+
   describe "set_media_visibility" do
     for role <- [:owner, :manager] do
       test "#{role} can remove and restore a version", %{conn: conn, project: p, media: media} do

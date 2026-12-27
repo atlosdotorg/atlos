@@ -91,6 +91,28 @@ defmodule Platform.NotificationsTest do
       assert Notifications.has_unread_notifications(other_user) == false
     end
 
+    test "mark_notifications_as_read/2 only updates the user's unread notifications" do
+      [user, other_user] = for _ <- 1..2, do: Platform.AccountsFixtures.user_fixture()
+      [media, other_media] = for _ <- 1..2, do: Platform.MaterialFixtures.media_fixture()
+
+      notify = fn user, media, read ->
+        notification_fixture(%{user_id: user.id, media_id: media.id, read: read})
+      end
+
+      read = notify.(user, media, true)
+      unread = notify.(user, media, false)
+      elsewhere = notify.(user, other_media, false)
+      other_users = notify.(other_user, media, false)
+
+      read? = fn n -> Notifications.get_notification!(n.id).read end
+
+      assert {1, _} = Notifications.mark_notifications_as_read(user, media)
+      assert Enum.map([read, unread, elsewhere, other_users], read?) == [true, true, false, false]
+
+      assert {1, _} = Notifications.mark_notifications_as_read(user)
+      assert Enum.map([read, unread, elsewhere, other_users], read?) == [true, true, true, false]
+    end
+
     test "create_notification/1 with valid data creates a notification" do
       valid_attrs = %{
         content: "some content",
