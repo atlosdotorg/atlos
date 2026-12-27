@@ -113,12 +113,19 @@ defmodule PlatformWeb.MediaLive.ShowTest do
       assert user_id == user.id
     end
 
-    test "shows an error if the file can't be processed", %{conn: conn, project: p, media: media} do
+    test "fails if the project was archived in the meantime", %{
+      conn: conn,
+      project: project,
+      media: media
+    } do
       {:ok, view, _} =
-        conn |> log_in_user(member(p, :editor)) |> live("/incidents/#{media.slug}/upload")
+        conn |> log_in_user(member(project, :editor)) |> live("/incidents/#{media.slug}/upload")
 
-      # We generate thumbnails of photos, which isn't possible for this file
-      upload(view, "photo.png", "image/png")
+      {:ok, _} = Projects.update_project_active(project, false)
+      # Projects are cached for a few seconds
+      Memoize.invalidate(Projects)
+
+      upload(view, "notes.txt", "text/plain")
       assert await_upload(view) =~ "Unable to process"
       assert Material.get_media!(media.id).versions == []
     end
