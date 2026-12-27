@@ -7,10 +7,10 @@ defmodule Platform.Projects.ProjectAttribute do
   # One ceiling for every option list, hand-written or grown by use. `attributes`
   # is an embedded JSON column on `projects`, read on nearly every request and
   # rewritten whenever a value is added, and every option is rendered into the
-  # page wherever the attribute can be edited or filtered. Pages get noticeably
-  # slow at around 5,000 options; going much beyond this needs the options to live
-  # in their own table, and the inputs to search them on the server.
-  @max_options 2000
+  # page wherever the attribute can be edited or filtered. There's some headroom
+  # (pages get noticeably slow at around 5,000 options), but going beyond that needs
+  # the options to live in their own table, and the inputs to search them on the server.
+  @max_options 512
   @max_option_length 50
 
   def max_options, do: @max_options

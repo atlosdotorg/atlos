@@ -611,7 +611,7 @@ defmodule Platform.ProjectAttributesTest do
       attribute = Attribute.get_attribute(attr_id, project: project)
       media = media_fixture(%{project_id: project.id})
 
-      for value <- [["PLATE-1", "PLATE-600", long], ["PLATE-1"], []] do
+      for value <- [["PLATE-1", "PLATE-#{@max}", long], ["PLATE-1"], []] do
         assert {:ok, _} =
                  Material.update_media_attribute(media, attribute, value_params(attr_id, value))
 

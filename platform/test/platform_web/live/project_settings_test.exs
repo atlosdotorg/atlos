@@ -83,18 +83,18 @@ defmodule PlatformWeb.ProjectSettingsTest do
     end
 
     html = edit.()
-    assert html =~ "2 of 2,000 options used"
+    assert html =~ "2 of 512 options used"
     refute html =~ "Once the list is full"
 
     {:ok, :ok} =
       Platform.Repo.transaction(fn ->
         Projects.absorb_attribute_values(project.id, [
-          {attr.id, Enum.map(1..1700, &"PLATE-#{&1}"), []}
+          {attr.id, Enum.map(1..450, &"PLATE-#{&1}"), []}
         ])
       end)
 
     html = edit.()
-    assert html =~ "1,702 of 2,000 options used"
+    assert html =~ "452 of 512 options used"
     assert html =~ "Once the list is full"
   end
 
