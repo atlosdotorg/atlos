@@ -381,17 +381,15 @@ defmodule Platform.Exports do
     name = if export.type == :full, do: "full project export", else: "export"
     escape = &Utils.escape_markdown_string/1
 
-    # What people search for can be sensitive, so emails don't mention it
-    without_search = %{export | params: Map.delete(export.params, "query")}
-
     Notifications.send_message_notification_to_user(
       user,
       "Your [#{name}](#{path})#{of_contents(export, escape)} is ready. Please download it in the next #{@hours_available} hours, after which it will be deleted."
     )
 
+    # The names of projects and what people search for can be sensitive, so emails don't mention them
     if DateTime.diff(export.completed_at, export.inserted_at) > @email_after_seconds do
       Mailer.construct_and_send(user.email, "Your Atlos export is ready", """
-      Your Atlos #{name}#{of_contents(without_search)} is ready. You can download it here:
+      Your Atlos #{name} is ready. You can download it here:
 
       #{url}
 
@@ -401,7 +399,6 @@ defmodule Platform.Exports do
   end
 
   # So that people can tell their exports apart
-  defp of_contents(export, format \\ & &1)
   defp of_contents(%Export{type: :full} = export, format), do: of_project(export, format)
 
   defp of_contents(%Export{type: :csv, incidents_total: total} = export, format) do

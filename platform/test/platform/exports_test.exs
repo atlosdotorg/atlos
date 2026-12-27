@@ -548,22 +548,26 @@ defmodule Platform.ExportsTest do
     assert email.subject == "Your Atlos export is ready"
     assert [{_, address}] = email.to
     assert address == user.email
-    assert email.text_body =~ "Your Atlos full project export of #{project.name} is ready"
+    assert email.text_body =~ "Your Atlos full project export is ready. "
     assert email.text_body =~ "http://localhost:4002/exports/#{export.id}\n"
     assert email.text_body =~ "24 hours"
     # It would allow anyone to download the file
     refute email.text_body =~ reload(export).file_key
   end
 
-  test "doesn't mention the search in emails", %{user: user, project: project} do
+  test "doesn't mention the project or search in emails", %{user: user, project: project} do
     export = request!(user, :csv, %{"project_id" => project.id, "query" => "bridge"})
     set!(export, inserted_at: DateTime.add(export.inserted_at, -120))
     assert :ok = run(export)
 
     assert_receive {:email, email}
-    assert email.text_body =~ "Your Atlos export of 0 incidents in #{project.name} is ready"
-    refute email.text_body =~ "bridge"
-    refute to_string(email.html_body) =~ "bridge"
+    assert email.text_body =~ "Your Atlos export is ready. "
+
+    for text <- [email.subject, email.text_body, to_string(email.html_body)] do
+      refute text =~ project.name
+      refute text =~ "bridge"
+    end
+
     assert [notification] = notifications(user)
     assert notification =~ "matching “bridge”"
   end
