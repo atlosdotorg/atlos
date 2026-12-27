@@ -408,7 +408,7 @@ defmodule Platform.Material.MediaSearch do
   # Project attribute values are stored in the `project_attributes` JSONB array as
   # objects of the form {"id": attribute_id, "project_id": ..., "value": ...}.
   #
-  # Text, date and unset filters cannot use the GIN index on `project_attributes`, so
+  # Text and unset filters cannot use the GIN index on `project_attributes`, so
   # they are evaluated for every incident in the project. They use JSON path queries
   # (passed as parameters) to reach the one attribute directly; unpacking the whole
   # array with jsonb_array_elements was 4-5x slower on large projects.
@@ -426,6 +426,15 @@ defmodule Platform.Material.MediaSearch do
     ~s|$[*] ? (@.id == #{Jason.encode!(id)} && @.value.type() != "null" && !(@.value.type() == "string" && @.value == "") && !(@.value.type() == "array" && @.value.size() == 0))|
   end
 
+  # Whether the attribute is, or includes, any of the given options. Select values are stored as
+  # strings, and multi-select values as arrays of strings; JSON paths compare both the same way.
+  # One path for all options is much faster than a condition for each, since Postgres would
+  # read the attributes from storage again for every condition.
+  defp project_attribute_options_path(id, options) do
+    options = Enum.map_join(options, " || ", &"@.value == #{Jason.encode!(&1)}")
+    ~s|$[*] ? (@.id == #{Jason.encode!(id)} && (#{options}))|
+  end
+
   # Whether the attribute is a date within the given bounds. ISO 8601 dates compare
   # lexicographically, but anything else that may be stored (e.g., "05 March 2024") doesn't.
   defp project_attribute_date_path(id, min, max) do
@@ -441,33 +450,33 @@ defmodule Platform.Material.MediaSearch do
 
   defp apply_project_attribute_values_filter(queryable, id, values) do
     # Like tags, the incident must match at least one of the given values
+    {unset, options} = Enum.split_with(values, &(&1 == "[Unset]"))
+
     conditions =
-      Enum.reduce(values, dynamic(false), fn
-        "[Unset]", acc ->
-          path = project_attribute_set_path(id)
+      if options == [] do
+        dynamic(false)
+      else
+        path = project_attribute_options_path(id, options)
+        dynamic([m], fragment("? @\\? ?::text::jsonpath", m.project_attributes, ^path))
+      end
 
-          dynamic(
-            [m],
-            ^acc or
-              fragment(
-                "(? IS NULL OR NOT (? @\\? ?::text::jsonpath))",
-                m.project_attributes,
-                m.project_attributes,
-                ^path
-              )
-          )
+    conditions =
+      if unset == [] do
+        conditions
+      else
+        path = project_attribute_set_path(id)
 
-        value, acc ->
-          # Select values are stored as strings, and multi-select values as arrays of strings
-          single = Jason.encode!([%{id: id, value: value}])
-          multi = Jason.encode!([%{id: id, value: [value]}])
-
-          dynamic(
-            [m],
-            ^acc or fragment("? @> ?::text::jsonb", m.project_attributes, ^single) or
-              fragment("? @> ?::text::jsonb", m.project_attributes, ^multi)
-          )
-      end)
+        dynamic(
+          [m],
+          ^conditions or
+            fragment(
+              "(? IS NULL OR NOT (? @\\? ?::text::jsonpath))",
+              m.project_attributes,
+              m.project_attributes,
+              ^path
+            )
+        )
+      end
 
     where(queryable, ^conditions)
   end

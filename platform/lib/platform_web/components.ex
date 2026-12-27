@@ -1585,7 +1585,7 @@ defmodule PlatformWeb.Components do
 
   def attr_filter(%{attr: %Attribute{schema_field: :project_attributes}} = assigns) do
     filter =
-      Material.MediaSearch.project_attribute_filter(assigns.form.source, assigns.attr.name) ||
+      Map.get(assigns.active_filters, assigns.attr.name) ||
         %{values: [], text: nil, date_min: nil, date_max: nil}
 
     assigns =
@@ -2870,6 +2870,7 @@ defmodule PlatformWeb.Components do
                   />
                   <%= if not is_nil(assigns[:active_project]) do %>
                     <% custom_filters = project_filter_attributes(@active_project) %>
+                    <% active_filters = Material.MediaSearch.project_attribute_filters(@changeset) %>
                     <div
                       :if={custom_filters != []}
                       id={"custom_filters_#{@active_project.id}"}
@@ -2882,13 +2883,14 @@ defmodule PlatformWeb.Components do
                           form={f}
                           attr={attr}
                           label={label}
+                          active_filters={active_filters}
                           inputs_version={@inputs_version}
                         />
                       <% end %>
                       <.project_attribute_filter_picker
                         project={@active_project}
                         attributes={custom_filters}
-                        active_filters={Material.MediaSearch.project_attribute_filters(@changeset)}
+                        active_filters={active_filters}
                       />
                     </div>
                   <% end %>

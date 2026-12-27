@@ -42,20 +42,6 @@ defmodule PlatformWeb.MediaLive.Index do
 
     membership_id = if is_nil(membership), do: nil, else: membership.id
 
-    # Update the user's prefered incident display, if necessary. We need the user's current
-    # preferences: Ecto only writes what changed, and `current_user` is from when the page loaded.
-    user_id = socket.assigns.current_user.id
-
-    Task.start(fn ->
-      Platform.Accounts.get_user!(user_id)
-      |> Platform.Accounts.update_user_preferences(%{
-        active_incidents_tab: display,
-        active_project_membership_id: membership_id,
-        active_incidents_tab_params: without_null_bytes(params),
-        active_incidents_tab_params_time: NaiveDateTime.utc_now()
-      })
-    end)
-
     # Pull cursor information from params. We used to use cursor-based pagination
     # but people didn't like it, so we're using page-based pagination now. Miles hasn't
     # removed the cursor code, so you can still use it if you want to.
@@ -90,6 +76,21 @@ defmodule PlatformWeb.MediaLive.Index do
       else
         nil
       end
+
+    # Update the user's prefered incident display, if necessary. We need the user's current
+    # preferences: Ecto only writes what changed, and `current_user` is from when the page loaded.
+    # This comes after the search, so that a search that fails isn't remembered.
+    user_id = socket.assigns.current_user.id
+
+    Task.start(fn ->
+      Platform.Accounts.get_user!(user_id)
+      |> Platform.Accounts.update_user_preferences(%{
+        active_incidents_tab: display,
+        active_project_membership_id: membership_id,
+        active_incidents_tab_params: without_null_bytes(params),
+        active_incidents_tab_params_time: NaiveDateTime.utc_now()
+      })
+    end)
 
     socket
     |> assign(
