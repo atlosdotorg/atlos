@@ -2,7 +2,9 @@ defmodule Platform.Material.MediaSearch do
   use Ecto.Schema
   import Ecto.Query
   alias Ecto.UUID
+  alias Platform.Material.Attribute
   alias Platform.Material.Media
+  alias Platform.Projects
 
   # Search components:
   #   - Query (string)
@@ -104,6 +106,57 @@ defmodule Platform.Material.MediaSearch do
   end
 
   @doc """
+  The custom attributes of the given project that can be filtered on.
+  """
+  def filterable_project_attributes(%Projects.Project{} = project) do
+    # Excludes disabled attributes, and decorators whose parent is missing or disabled
+    [project: project]
+    |> Attribute.active_attributes()
+    |> Enum.filter(
+      &(&1.schema_field == :project_attributes and
+          &1.type in [:select, :multi_select, :text, :date])
+    )
+  end
+
+  @doc """
+  Removes the project attribute filters that can't be shown for the given project (which may be
+  nil) from the search params, so that incidents are never filtered by something the user can't
+  see. For example, the attribute may have been deleted since the URL was saved. The remaining
+  filters are normalized, and blank ones are dropped to keep URLs short.
+  """
+  def restrict_project_attribute_filters(params, project) when is_map(params) do
+    case params do
+      %{"project_attributes" => filters} ->
+        allowed =
+          if is_nil(project),
+            do: [],
+            else: project |> filterable_project_attributes() |> Enum.map(& &1.name)
+
+        filters =
+          %{"project_attributes" => filters}
+          |> changeset()
+          |> project_attribute_filters()
+          |> Map.take(allowed)
+          |> Map.new(fn {id, filter} ->
+            {id,
+             for(
+               {key, value} <- filter,
+               value not in [nil, []],
+               into: %{},
+               do: {to_string(key), value}
+             )}
+          end)
+
+        if filters == %{},
+          do: Map.delete(params, "project_attributes"),
+          else: Map.put(params, "project_attributes", filters)
+
+      _ ->
+        params
+    end
+  end
+
+  @doc """
   Returns the filter for the given project attribute ID in the search changeset, or nil if it is not being filtered.
   """
   def project_attribute_filter(%Ecto.Changeset{} = changeset, attribute_id) do
@@ -116,7 +169,8 @@ defmodule Platform.Material.MediaSearch do
     |> Enum.map(&remove_null_bytes/1)
     |> Enum.reject(&(&1 == ""))
     |> Enum.uniq()
-    |> Enum.take(512)
+    # An attribute can have 512 options, plus "[Unset]"
+    |> Enum.take(513)
   end
 
   defp normalize_filter_values(_), do: []
@@ -372,15 +426,15 @@ defmodule Platform.Material.MediaSearch do
     ~s|$[*] ? (@.id == #{Jason.encode!(id)} && @.value.type() != "null" && !(@.value.type() == "string" && @.value == "") && !(@.value.type() == "array" && @.value.size() == 0))|
   end
 
-  # Whether the attribute is a date (an ISO 8601 string, so it compares lexicographically)
-  # within the given bounds
+  # Whether the attribute is a date within the given bounds. ISO 8601 dates compare
+  # lexicographically, but anything else that may be stored (e.g., "05 March 2024") doesn't.
   defp project_attribute_date_path(id, min, max) do
     bounds =
       [{">=", min}, {"<=", max}]
       |> Enum.reject(fn {_, date} -> is_nil(date) end)
       |> Enum.map(fn {op, date} -> " && @.value #{op} #{Jason.encode!(date)}" end)
 
-    ~s|$[*] ? (@.id == #{Jason.encode!(id)} && @.value.type() == "string" && @.value != ""#{bounds})|
+    ~s|$[*] ? (@.id == #{Jason.encode!(id)} && @.value like_regex "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"#{bounds})|
   end
 
   defp apply_project_attribute_values_filter(queryable, _id, []), do: queryable

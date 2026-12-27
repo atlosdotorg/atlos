@@ -90,8 +90,20 @@ defmodule PlatformWeb.ExportController do
   end
 
   def create_csv_export(conn, params) do
+    user = conn.assigns.current_user
+
+    # Apply the same filters as the incidents page
+    project = Projects.get_project(params["project_id"])
+    membership = Projects.get_project_membership_by_user_and_project(user, project)
+
+    params =
+      MediaSearch.restrict_project_attribute_filters(
+        params,
+        if(is_nil(membership), do: nil, else: project)
+      )
+
     c = MediaSearch.changeset(params)
-    {full_query, _} = MediaSearch.search_query(c)
+    {full_query, _} = MediaSearch.search_query(Media, c, user)
     final_query = MediaSearch.filter_viewable(full_query, conn.assigns.current_user)
     results = Material.query_media(final_query, for_user: conn.assigns.current_user)
 
@@ -137,7 +149,13 @@ defmodule PlatformWeb.ExportController do
 
     :ok = File.close(file)
 
-    Platform.Auditor.log(:bulk_export, params, conn)
+    # Log which custom attributes were filtered on, but not the values, which may be sensitive
+    audited_params =
+      if is_map_key(params, "project_attributes"),
+        do: Map.update!(params, "project_attributes", &Map.keys/1),
+        else: params
+
+    Platform.Auditor.log(:bulk_export, audited_params, conn)
 
     # The filename should be atlos-export-YYYY-MM-DD.csv
     user_visible_filename = "atlos-export-#{Date.utc_today()}.csv"

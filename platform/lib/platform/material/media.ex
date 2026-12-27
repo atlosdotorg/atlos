@@ -390,6 +390,10 @@ defmodule Platform.Material.Media do
                 end)
                 |> Enum.reject(&is_nil/1)
 
+              :date ->
+                # Exports format custom dates for display (see `Utils.format_date/1`)
+                Utils.parse_formatted_date(v)
+
               _ ->
                 v
             end

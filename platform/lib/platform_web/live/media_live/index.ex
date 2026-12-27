@@ -14,6 +14,19 @@ defmodule PlatformWeb.MediaLive.Index do
   end
 
   defp handle_params_internal(params, socket) do
+    project = Platform.Projects.get_project(params["project_id"])
+
+    membership =
+      Platform.Projects.get_project_membership_by_user_and_project(
+        socket.assigns.current_user,
+        project
+      )
+
+    # The page shows the project's code, attributes and options, which only members may see
+    active_project = if is_nil(membership), do: nil, else: project
+
+    params = Material.MediaSearch.restrict_project_attribute_filters(params, active_project)
+    socket = assign_inputs_version(socket, params)
     changeset = Material.MediaSearch.changeset(params)
 
     display =
@@ -27,22 +40,18 @@ defmodule PlatformWeb.MediaLive.Index do
       raise PlatformWeb.Errors.NotFound, "Display type not found"
     end
 
-    active_project = Platform.Projects.get_project(params["project_id"])
-
-    membership =
-      Platform.Projects.get_project_membership_by_user_and_project(
-        socket.assigns.current_user,
-        active_project
-      )
-
     membership_id = if is_nil(membership), do: nil, else: membership.id
 
-    # Update the user's prefered incident display, if necessary
+    # Update the user's prefered incident display, if necessary. We need the user's current
+    # preferences: Ecto only writes what changed, and `current_user` is from when the page loaded.
+    user_id = socket.assigns.current_user.id
+
     Task.start(fn ->
-      Platform.Accounts.update_user_preferences(socket.assigns.current_user, %{
+      Platform.Accounts.get_user!(user_id)
+      |> Platform.Accounts.update_user_preferences(%{
         active_incidents_tab: display,
         active_project_membership_id: membership_id,
-        active_incidents_tab_params: params,
+        active_incidents_tab_params: without_null_bytes(params),
         active_incidents_tab_params_time: NaiveDateTime.utc_now()
       })
     end)
@@ -57,6 +66,8 @@ defmodule PlatformWeb.MediaLive.Index do
         1
       )
       |> max(1)
+      # Postgres can't handle arbitrarily large offsets
+      |> min(1_000_000)
 
     search_keywords = [
       limit: 51,
@@ -159,8 +170,18 @@ defmodule PlatformWeb.MediaLive.Index do
 
   def handle_params(params, _uri, socket) do
     ensure_encodable!(params)
-    {:noreply, handle_params_internal(params, assign_inputs_version(socket, params))}
+    {:noreply, handle_params_internal(params, socket)}
   end
+
+  # Postgres can't store null bytes in JSON
+  defp without_null_bytes(%{} = params),
+    do: Map.new(params, fn {k, v} -> {without_null_bytes(k), without_null_bytes(v)} end)
+
+  defp without_null_bytes(params) when is_list(params),
+    do: Enum.map(params, &without_null_bytes/1)
+
+  defp without_null_bytes(param) when is_binary(param), do: String.replace(param, "\0", "")
+  defp without_null_bytes(param), do: param
 
   # The page links to itself with the given params, but not all params that can be decoded
   # can be encoded again (e.g., `a[][b]=1&a[][c]=2`)
@@ -419,6 +440,7 @@ defmodule PlatformWeb.MediaLive.Index do
           do: p,
           else: Map.delete(p, "project_attributes")
       end)
+      |> Material.MediaSearch.restrict_project_attribute_filters(socket.assigns.active_project)
 
     {:noreply,
      socket

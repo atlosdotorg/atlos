@@ -184,6 +184,50 @@ window.topbar = topbar;
 
 // Setup Alpine
 window.Alpine = Alpine
+
+// State for the search form's filter menus. The component's root is the menu's container,
+// and `$refs.menu` is the menu, which is aligned to the container's right edge.
+window.filterMenu = () => ({
+    open: false,
+    // How far to move the menu to the right, so that it isn't cut off on small screens
+    shift: 0,
+    q: "",
+    place() {
+        const update = () => {
+            // The menu may be gone by the time this runs
+            if (this.open && this.$refs.menu) {
+                this.shift = Math.max(0, 8 - (this.$root.getBoundingClientRect().right - this.$refs.menu.offsetWidth));
+            }
+        };
+        this.$nextTick(update);
+        // The filters may still be moving (e.g., one was just added, or its label changed)
+        setTimeout(update, 50);
+    },
+    show(focus = false) {
+        this.open = true;
+        this.place();
+        if (focus) {
+            setTimeout(() => {
+                const input = [...(this.$refs.menu?.querySelectorAll("input") || [])].find(i => i.offsetParent);
+                input?.focus({ preventScroll: true });
+            }, 50);
+        }
+    },
+    toggle(focus = false) {
+        if (this.open) {
+            this.open = false;
+        } else {
+            this.show(focus);
+        }
+    },
+    close() {
+        if (this.open) {
+            this.open = false;
+            this.$root.querySelector("button")?.focus();
+        }
+    },
+});
+
 Alpine.start()
 
 // connect if there are any LiveViews on the page
@@ -347,7 +391,8 @@ function getURLHashState(key) {
 function setURLHashState(key, value) {
     let currentState = _getTotalURLHashState()
     currentState[key] = value
-    window.location.hash = btoa(JSON.stringify(currentState))
+    // Assigning to location.hash would fire `popstate`, as if the user had navigated
+    history.replaceState(history.state, "", "#" + btoa(JSON.stringify(currentState)))
 }
 
 function initializeMaps() {

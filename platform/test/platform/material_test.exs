@@ -527,6 +527,114 @@ defmodule Platform.MaterialTest do
       assert search.(many) == []
     end
 
+    test "query_media/1 only matches valid dates and handles NULL project attributes" do
+      {:ok, project} =
+        Projects.create_project(%{code: "DATES", name: "Dates"}, nil,
+          default_attributes: [%Projects.ProjectAttribute{name: "Seen", type: :date}]
+        )
+
+      [%{name: seen}] = Projects.get_project_attributes(project)
+
+      [iso, formatted, slashes, short, map, null] =
+        for value <- [
+              "2024-03-05",
+              "05 March 2024",
+              "3/5/2024",
+              "2024-3-5",
+              %{"day" => "5", "month" => "3", "year" => "2024"},
+              :null
+            ] do
+          media = media_fixture(%{project_id: project.id})
+
+          stored =
+            if value == :null,
+              do: nil,
+              else: [%{"id" => seen, "project_id" => project.id, "value" => value}]
+
+          Repo.query!("UPDATE media SET project_attributes = $1 WHERE id = $2", [
+            stored,
+            Ecto.UUID.dump!(media.id)
+          ])
+
+          media.id
+        end
+
+      ids = fn filter ->
+        {query, _} =
+          Material.MediaSearch.search_query(
+            Material.MediaSearch.changeset(%{
+              "project_id" => project.id,
+              "project_attributes" => %{seen => filter}
+            })
+          )
+
+        query |> Material.query_media() |> Enum.map(& &1.id) |> Enum.sort()
+      end
+
+      assert ids.(%{"date_min" => "2024-03-05", "date_max" => "2024-03-05"}) == [iso]
+      assert ids.(%{"date_max" => "2020-01-01"}) == []
+      assert ids.(%{"date_min" => "2024-03-06"}) == []
+      assert ids.(%{"values" => ["[Unset]"]}) == [null]
+
+      assert ids.(%{}) == Enum.sort([iso, formatted, slashes, short, map, null])
+    end
+
+    test "bulk_import_change/2 accepts dates formatted by exports" do
+      {:ok, project} =
+        Projects.create_project(%{code: "DATES", name: "Dates"}, nil,
+          default_attributes: [%Projects.ProjectAttribute{name: "Seen", type: :date}]
+        )
+
+      for {value, expected} <- [
+            {Platform.Utils.format_date("2024-03-05"), "2024-03-05"},
+            {"2024-03-05", "2024-03-05"},
+            {"30 February 2024", "30 February 2024"},
+            {"", nil}
+          ] do
+        changeset =
+          Material.bulk_import_change(
+            %{
+              "description" => "An incident to import",
+              "sensitive" => "Not Sensitive",
+              "status" => "To Do",
+              "seen" => value
+            },
+            project
+          )
+
+        media = Ecto.Changeset.apply_changes(changeset)
+        assert Enum.find_value(media.project_attributes, & &1.value) == expected
+      end
+    end
+
+    test "deleted incidents can only be searched by project managers and owners" do
+      owner = user_fixture()
+      viewer = user_fixture()
+      {:ok, project} = Projects.create_project(%{code: "DEL", name: "Deleted"}, owner)
+
+      {:ok, _} =
+        Projects.create_project_membership(%{
+          username: viewer.username,
+          project_id: project.id,
+          role: :viewer
+        })
+
+      media = media_fixture(%{project_id: project.id})
+      {:ok, _} = Material.soft_delete_media_audited(media, owner)
+
+      {query, opts} =
+        Material.MediaSearch.search_query(
+          Material.MediaSearch.changeset(%{"deleted" => "true", "project_id" => project.id})
+        )
+
+      ids = fn user ->
+        query |> Material.query_media(opts ++ [for_user: user]) |> Enum.map(& &1.id)
+      end
+
+      assert ids.(owner) == [media.id]
+      assert ids.(viewer) == []
+    end
+
     test "query_media/1 project attribute filters match a naive implementation" do
       :rand.seed(:exsss, {1, 2, 3})
 

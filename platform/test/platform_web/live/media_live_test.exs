@@ -229,4 +229,310 @@ defmodule PlatformWeb.MediaLiveTest do
       get(conn, "/incidents?project_attributes[][a]=1&project_attributes[][b]=2")
     end
   end
+
+  test "filters show their state, and the picker lists every attribute", %{
+    conn: conn,
+    project: project,
+    kind: kind,
+    notes: notes,
+    seen: seen
+  } do
+    {:ok, project} =
+      Projects.update_project(project, %{
+        "attributes" =>
+          (Enum.map(project.attributes, &%{"id" => &1.id}) ++
+             [%{"name" => "Detail", "type" => "text", "decorator_for" => kind}])
+          |> Enum.with_index()
+          |> Map.new(fn {a, i} -> {to_string(i), a} end)
+      })
+
+    Memoize.invalidate()
+
+    doc = fn filters ->
+      conn
+      |> get(incidents_path(project, filters))
+      |> html_response(200)
+      |> Floki.parse_document!()
+    end
+
+    chip = fn doc, id ->
+      doc
+      |> Floki.find("#project_attr_filter_#{id} button[aria-haspopup]")
+      |> Floki.text()
+      |> String.split()
+      |> Enum.join(" ")
+    end
+
+    d =
+      doc.(%{
+        kind => %{"values" => ["[Unset]", "Retired option"]},
+        seen => %{"date_min" => "2024-01-01"}
+      })
+
+    assert chip.(d, kind) == "Kind: None +1"
+    assert chip.(d, seen) == "Seen: from 2024-01-01"
+    assert chip.(d, notes) =~ "Notes"
+
+    assert Floki.attribute(d, "#project_attr_filter_#{kind} option", "value") ==
+             ["Alpha", "Beta", "[Unset]", "Retired option"]
+
+    assert Floki.attribute(d, "#project_attr_filter_#{kind} option[selected]", "value") ==
+             ["[Unset]", "Retired option"]
+
+    assert "[Unset]" in Floki.attribute(doc.(%{}), "#project_attr_filter_#{kind} option", "value")
+
+    d = doc.(%{seen => %{"date_min" => "2024-01-01", "date_max" => "2024-02-02"}})
+
+    assert Enum.zip(
+             Floki.attribute(d, "#project_attr_filter_#{seen} input", "name"),
+             Floki.attribute(d, "#project_attr_filter_#{seen} input", "value")
+           ) == [
+             {"search[project_attributes][#{seen}][date_min]", "2024-01-01"},
+             {"search[project_attributes][#{seen}][date_max]", "2024-02-02"}
+           ]
+
+    picker = Floki.find(d, "#project_attribute_filter_picker_#{project.id}")
+    text = Floki.text(picker)
+    for label <- ["Kind", "<b>Notes</b> \"'", "Seen", "Kind: Detail"], do: assert(text =~ label)
+    assert picker |> Floki.find("button[disabled]") |> Floki.text() =~ "Seen"
+    refute picker |> Floki.find("button[disabled]") |> Floki.text() =~ "Notes"
+
+    assert Enum.any?(
+             Floki.attribute(picker, "button", "x-show"),
+             &(&1 == ~s|"<b>notes</b> \\"'".includes(q.toLowerCase())|)
+           )
+  end
+
+  test "filters with a differently formatted ID can be removed", %{
+    conn: conn,
+    project: project,
+    kind: kind
+  } do
+    {:ok, view, _} =
+      live(conn, incidents_path(project, %{String.upcase(kind) => %{"values" => ["Alpha"]}}))
+
+    assert results(view) == ["first incident"]
+    remove_filter(view, kind)
+    assert results(view) == ["first incident", "second incident"]
+  end
+
+  test "filters for attributes that can't be shown are not applied", %{
+    conn: conn,
+    user: user,
+    project: project,
+    kind: kind,
+    notes: notes
+  } do
+    filters = %{kind => %{"values" => ["Alpha"]}, notes => %{"text" => "river"}}
+    both = ["first incident", "second incident"]
+
+    export = fn params ->
+      conn |> post("/export/incidents?" <> Plug.Conn.Query.encode(params)) |> response(200)
+    end
+
+    # Without a project
+    {:ok, view, _html} = live(conn, incidents_path(project, filters, %{"project_id" => ""}))
+    assert results(view) == both
+
+    # A filter that is submitted for another project (e.g., typed just before switching)
+    {:ok, other} = Projects.create_project(%{code: "OTHER", name: "Other"}, user)
+    media_fixture(%{project_id: other.id, attr_description: "first incident"})
+    # Memberships are cached briefly
+    Memoize.invalidate()
+    {:ok, view, _html} = live(conn, incidents_path(other, %{}))
+
+    render_change(view, "validate", %{
+      "search" => %{
+        "display" => "cards",
+        "project_id" => other.id,
+        "project_attributes" => %{kind => %{"values" => ["Beta"]}}
+      }
+    })
+
+    refute Map.has_key?(patched_params(view), "project_attributes")
+    assert results(view) == ["first incident"]
+
+    # An attribute that is disabled while the page is open
+    {:ok, view, _html} = live(conn, incidents_path(project, filters))
+    assert results(view) == ["first incident"]
+
+    {:ok, _} =
+      Projects.update_project(Projects.get_project!(project.id), %{
+        "attributes" =>
+          project.attributes
+          |> Enum.with_index()
+          |> Map.new(fn {a, i} ->
+            {to_string(i), %{"id" => a.id, "enabled" => to_string(a.id != kind)}}
+          end)
+      })
+
+    Memoize.invalidate()
+    send(view.pid, {:refresh_data})
+    assert results(view) == both
+    refute has_element?(view, "#project_attr_filter_#{kind}")
+    assert {_, ["river"]} = inputs(view, notes)
+
+    csv = export.(%{"project_id" => project.id, "project_attributes" => filters})
+    assert csv =~ "first incident"
+    assert csv =~ "second incident"
+  end
+
+  test "projects are not shown to people who aren't members", %{project: project, kind: kind} do
+    conn = log_in_user(build_conn(), Platform.AccountsFixtures.user_fixture())
+
+    for display <- ["cards", "table", "map"] do
+      {:ok, view, html} =
+        live(
+          conn,
+          incidents_path(project, %{kind => %{"values" => ["Alpha"]}}, %{"display" => display})
+        )
+
+      assert results(view) == []
+      for secret <- ["CSTM", "Alpha", "Notes"], do: refute(html =~ secret)
+    end
+  end
+
+  test "attribute IDs can't inject scripts", %{conn: conn, user: user} do
+    id = "'+alert(1)+'"
+
+    assert {:error, _} =
+             Projects.create_project(
+               %{
+                 "code" => "EVIL",
+                 "name" => "Evil",
+                 "attributes" => %{"0" => %{"id" => id, "name" => "Bad", "type" => "text"}}
+               },
+               user
+             )
+
+    # IDs weren't always validated, so one may already be stored
+    {:ok, project} =
+      Projects.create_project(%{code: "EVIL", name: "Evil"}, user,
+        default_attributes: [%ProjectAttribute{id: id, name: "Bad", type: :text}]
+      )
+
+    document =
+      conn
+      |> get(incidents_path(project, %{}))
+      |> html_response(200)
+      |> Floki.parse_document!()
+      |> Floki.find("#custom_filters_#{project.id}")
+
+    expressions =
+      for attribute <- ["x-show", "x-on:click", "x-bind:disabled"],
+          value <- Floki.attribute(document, "*", attribute),
+          value =~ "alert",
+          do: value
+
+    refute expressions == []
+    for expression <- expressions, do: assert(expression =~ ~s|"'+alert(1)+'"|)
+    for expression <- expressions, do: refute(expression =~ "''+alert")
+  end
+
+  test "removed filters are not remembered", %{
+    conn: conn,
+    user: user,
+    project: project,
+    kind: kind
+  } do
+    # Preferences are saved in the background
+    saved_filters = fn expected ->
+      Enum.reduce_while(1..50, nil, fn _, _ ->
+        params = Platform.Accounts.get_user!(user.id).active_incidents_tab_params || %{}
+
+        if Map.get(params, "project_id") == project.id and
+             Map.get(params, "project_attributes") == expected,
+           do: {:halt, :ok},
+           else: {:cont, Process.sleep(20)}
+      end)
+    end
+
+    {:ok, _, _} = live(conn, incidents_path(project, %{}))
+    assert saved_filters.(nil) == :ok
+
+    filters = %{kind => %{"values" => ["Alpha"]}}
+    {:ok, view, _html} = live(conn, incidents_path(project, %{}))
+    render_patch(view, incidents_path(project, filters))
+    assert saved_filters.(filters) == :ok
+
+    remove_filter(view, kind)
+    assert saved_filters.(nil) == :ok
+  end
+
+  test "blank filters are left out of the URL", %{conn: conn, project: project, notes: notes} do
+    {:ok, view, _html} = live(conn, incidents_path(project, %{}))
+
+    view |> form("#search-form") |> render_change(%{"search" => %{"query" => "incident"}})
+    refute Map.has_key?(patched_params(view), "project_attributes")
+
+    view
+    |> form("#search-form")
+    |> render_change(%{"search" => %{"project_attributes" => %{notes => %{"text" => "river"}}}})
+
+    assert patched_params(view)["project_attributes"] == %{notes => %{"text" => "river"}}
+  end
+
+  test "long URLs can be opened while logged out", %{project: project, kind: kind} do
+    values = for i <- 1..100, do: "Option number #{i}"
+    path = incidents_path(project, %{kind => %{"values" => values}})
+    assert byte_size(path) > 4096
+
+    conn = get(build_conn(), path)
+    assert redirected_to(conn) =~ "/users/log_in"
+    assert get_session(conn, :user_return_to) == "/incidents"
+  end
+
+  test "the total count doesn't depend on the page", %{conn: conn, project: project} do
+    for i <- 1..52,
+        do: media_fixture(%{project_id: project.id, attr_description: "extra #{i} incident"})
+
+    for page <- ["1", "2"] do
+      {:ok, view, _html} = live(conn, incidents_path(project, %{}, %{"page" => page}))
+      assert has_element?(view, "[data-pagination-total-count='54']")
+    end
+
+    assert {:ok, _, _} =
+             live(conn, incidents_path(project, %{}, %{"page" => "99999999999999999999"}))
+  end
+
+  test "exports apply the same filters as the page, and don't log their values", %{
+    conn: conn,
+    project: project,
+    kind: kind,
+    notes: notes
+  } do
+    export = fn params ->
+      conn
+      |> post(
+        "/export/incidents?" <>
+          Plug.Conn.Query.encode(Map.put(params, "project_id", project.id))
+      )
+      |> response(200)
+    end
+
+    level = Logger.level()
+    Logger.configure(level: :notice)
+    on_exit(fn -> Logger.configure(level: level) end)
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        csv =
+          export.(%{
+            "project_attributes" => %{
+              kind => %{"values" => ["Alpha"]},
+              notes => %{"text" => "river"}
+            }
+          })
+
+        assert csv =~ "first incident"
+        refute csv =~ "second incident"
+      end)
+
+    assert log =~ "bulk_export"
+    assert log =~ notes
+    refute log =~ "river"
+    refute log =~ "Alpha"
+
+    refute export.(%{"only_has_unread_notifications" => "true"}) =~ "first incident"
+  end
 end

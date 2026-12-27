@@ -1468,8 +1468,8 @@ defmodule PlatformWeb.Components do
        when is_binary(min) and is_binary(max),
        do: "#{min} \u2013 #{max}"
 
-  defp project_attribute_filter_summary(%{date_min: min}) when is_binary(min), do: "after #{min}"
-  defp project_attribute_filter_summary(%{date_max: max}) when is_binary(max), do: "before #{max}"
+  defp project_attribute_filter_summary(%{date_min: min}) when is_binary(min), do: "from #{min}"
+  defp project_attribute_filter_summary(%{date_max: max}) when is_binary(max), do: "until #{max}"
   defp project_attribute_filter_summary(_), do: nil
 
   @doc """
@@ -1478,8 +1478,7 @@ defmodule PlatformWeb.Components do
   """
   def project_filter_attributes(project) do
     project
-    |> Platform.Projects.get_project_attributes()
-    |> Enum.filter(&(&1.type in [:select, :multi_select, :text, :date]))
+    |> Material.MediaSearch.filterable_project_attributes()
     |> Enum.map(fn attr ->
       label =
         case attr.is_decorator &&
@@ -1500,15 +1499,18 @@ defmodule PlatformWeb.Components do
     ~H"""
     <article
       class="relative text-left overflow-visible"
-      x-data="{open: false, shift: 0, q: ''}"
+      x-data="filterMenu()"
       x-on:click.away="open = false"
+      x-on:keydown.escape="close()"
+      x-on:phx:update.window="place()"
+      x-on:resize.window="place()"
       id={"project_attribute_filter_picker_#{@project.id}"}
     >
       <button
         type="button"
         class="transition-all flex h-8 border border-dashed border-gray-400 shadow-sm rounded-lg py-1 px-2 items-center gap-x-1 text-sm text-gray-700 bg-white hover:bg-neutral-50 whitespace-nowrap"
         aria-haspopup="true"
-        x-on:click="open = !open; $nextTick(() => { shift = Math.max(0, 8 - ($el.closest('article').getBoundingClientRect().right - $refs.menu.offsetWidth)); if (open) $refs.search.focus() })"
+        x-on:click="toggle(true)"
       >
         <Heroicons.plus mini class="h-4 w-4" /> Filter
       </button>
@@ -1527,16 +1529,15 @@ defmodule PlatformWeb.Components do
           <!-- Not a search field: keep its events away from the search form -->
           <input
             type="text"
-            x-ref="search"
             x-model="q"
             x-on:input.stop
             x-on:change.stop
-            x-on:keydown.enter.prevent
+            x-on:keydown.enter.prevent="[...$refs.options.querySelectorAll('button')].find(b => !b.disabled && b.offsetParent)?.click()"
             placeholder="Filter by attribute..."
             class="w-full border-0 p-0 text-sm text-gray-900 placeholder-gray-500 focus:ring-0"
           />
         </label>
-        <div class="py-1 max-h-80 overflow-y-auto">
+        <div class="py-1 max-h-80 overflow-y-auto" x-ref="options">
           <p class="px-3 pt-1 pb-1.5 text-xs font-medium uppercase tracking-wide text-gray-500">
             <%= @project.code %> attributes
           </p>
@@ -1547,19 +1548,19 @@ defmodule PlatformWeb.Components do
               class="flex w-full items-center justify-between gap-4 px-3 py-2 text-left text-sm text-gray-900 hover:bg-neutral-100 disabled:text-gray-500 disabled:hover:bg-transparent"
               x-show={"#{Jason.encode!(String.downcase(label))}.includes(q.toLowerCase())"}
               disabled={applied}
-              x-bind:disabled={"#{applied} || added.includes('#{attr.name}')"}
-              x-on:click={"added.push('#{attr.name}'); open = false; q = ''; setTimeout(() => $dispatch('atlos-open-attr-filter', '#{attr.name}'), 0)"}
+              x-bind:disabled={"#{applied} || added.includes(#{Jason.encode!(attr.name)})"}
+              x-on:click={"added.push(#{Jason.encode!(attr.name)}); open = false; q = ''; setTimeout(() => $dispatch('atlos-open-attr-filter', #{Jason.encode!(attr.name)}), 0)"}
             >
               <span class="truncate"><%= label %></span>
               <span
                 class="flex items-center gap-1 text-xs shrink-0 text-urge-600"
-                x-show={"#{applied} || added.includes('#{attr.name}')"}
+                x-show={"#{applied} || added.includes(#{Jason.encode!(attr.name)})"}
               >
                 <Heroicons.check mini class="h-4 w-4" /> Applied
               </span>
               <span
                 class="text-xs shrink-0 text-gray-500"
-                x-show={"!(#{applied} || added.includes('#{attr.name}'))"}
+                x-show={"!(#{applied} || added.includes(#{Jason.encode!(attr.name)}))"}
               >
                 <%= case attr.type do
                   :select -> "Select"
@@ -1600,11 +1601,14 @@ defmodule PlatformWeb.Components do
     ~H"""
     <article
       class="relative text-left overflow-visible"
-      x-data="{open: false, shift: 0}"
+      x-data="filterMenu()"
       x-on:click.away="open = false"
-      x-show={"#{@is_active} || added.includes('#{@attr.name}')"}
+      x-on:keydown.escape="close()"
+      x-on:phx:update.window="place()"
+      x-on:resize.window="place()"
+      x-show={"#{@is_active} || added.includes(#{Jason.encode!(@attr.name)})"}
       style={if @is_active, do: nil, else: "display: none"}
-      x-on:atlos-open-attr-filter.window={"if ($event.detail === '#{@attr.name}') { open = true; $nextTick(() => { shift = Math.max(0, 8 - ($el.getBoundingClientRect().right - $refs.menu.offsetWidth)) }) }"}
+      x-on:atlos-open-attr-filter.window={"if ($event.detail === #{Jason.encode!(@attr.name)}) show(true)"}
       id={@id}
     >
       <div class={"transition-all flex h-8 border shadow-sm rounded-lg text-sm " <>
@@ -1617,7 +1621,7 @@ defmodule PlatformWeb.Components do
           type="button"
           class="flex items-center gap-x-1 py-1 pl-2 pr-1 whitespace-nowrap"
           aria-haspopup="true"
-          x-on:click="open = !open; $nextTick(() => { shift = Math.max(0, 8 - ($el.closest('article').getBoundingClientRect().right - $refs.menu.offsetWidth)) })"
+          x-on:click="toggle()"
         >
           <span class="max-w-[8rem] sm:max-w-[12rem] truncate">
             <%= if @is_active, do: "#{@label}:", else: @label %>
@@ -1644,7 +1648,7 @@ defmodule PlatformWeb.Components do
           phx-click="remove_project_attribute_filter"
           phx-value-id={@attr.name}
           phx-page-loading
-          x-on:click={"open = false; added = added.filter(id => id !== '#{@attr.name}'); window.clearInputs($el.closest('article'))"}
+          x-on:click={"open = false; added = added.filter(id => id !== #{Jason.encode!(@attr.name)}); window.clearInputs($el.closest('article'))"}
           data-tooltip="Remove filter"
         >
           <Heroicons.x_mark mini class="h-4 w-4" />
@@ -1696,6 +1700,7 @@ defmodule PlatformWeb.Components do
                     id={"attr_text_#{@attr.name}_#{@inputs_version}_input"}
                     value={@filter.text}
                     placeholder="Contains..."
+                    x-on:keydown.enter.prevent="$event.target.form.requestSubmit()"
                     class="input-base w-full"
                     phx-debounce="1000"
                   />
@@ -1748,8 +1753,11 @@ defmodule PlatformWeb.Components do
     ~H"""
     <article
       class="relative text-left overflow-visible"
-      x-data="{open: false, shift: 0}"
+      x-data="filterMenu()"
       x-on:click.away="open = false"
+      x-on:keydown.escape="close()"
+      x-on:phx:update.window="place()"
+      x-on:resize.window="place()"
       id={@id}
     >
       <div>
@@ -1762,7 +1770,7 @@ defmodule PlatformWeb.Components do
               "bg-white"
             end}
           aria-haspopup="true"
-          x-on:click="open = !open; $nextTick(() => { shift = Math.max(0, 8 - ($el.closest('article').getBoundingClientRect().right - $refs.menu.offsetWidth)) })"
+          x-on:click="toggle()"
         >
           <%= @attr.label %>
           <svg
@@ -2636,6 +2644,7 @@ defmodule PlatformWeb.Components do
           id="search-form"
           phx-change={JS.push("validate") |> JS.dispatch("atlos:updating", to: "body")}
           phx-submit={JS.push("save") |> JS.dispatch("atlos:updating", to: "body")}
+          phx-auto-recover="validate"
           data-no-warn="true"
           class="w-full"
         >

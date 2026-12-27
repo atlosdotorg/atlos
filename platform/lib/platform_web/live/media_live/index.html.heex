@@ -1,6 +1,6 @@
 <article
   data-pagination-cap-exceeded={@results.metadata.total_count_cap_exceeded}
-  data-pagination-total-count={@results.metadata.total_count}
+  data-pagination-total-count={@results.metadata.total_count + (@page - 1) * 51}
   x-ref="article"
   x-data="{
   selected: {},

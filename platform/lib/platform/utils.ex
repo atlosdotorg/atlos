@@ -74,6 +74,27 @@ defmodule Platform.Utils do
     :crypto.hash(:sha256, File.read!(filepath)) |> Base.encode16() |> String.downcase()
   end
 
+  @doc """
+  Convert a date formatted by `format_date/1` (e.g., "05 March 2024") back to ISO 8601. Any other
+  value is returned as is.
+  """
+  def parse_formatted_date(value) when is_binary(value) do
+    months =
+      ~w(January February March April May June July August September October November December)
+
+    with [day, month, year] <- String.split(value),
+         index when is_integer(index) <- Enum.find_index(months, &(&1 == month)),
+         {day, ""} <- Integer.parse(day),
+         {year, ""} <- Integer.parse(year),
+         {:ok, date} <- Date.new(year, index + 1, day) do
+      Date.to_iso8601(date)
+    else
+      _ -> value
+    end
+  end
+
+  def parse_formatted_date(value), do: value
+
   def format_date(value) do
     case value do
       %Date{} ->

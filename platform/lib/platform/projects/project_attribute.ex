@@ -57,6 +57,10 @@ defmodule Platform.Projects.ProjectAttribute do
       %{options: Jason.decode!(json_options)},
       [:options]
     )
+    # Ecto accepts any string as a :binary_id in an embedded schema
+    |> validate_change(:id, fn :id, id ->
+      if Ecto.UUID.cast(id) == {:ok, id}, do: [], else: [id: "is invalid"]
+    end)
     |> validate_required([:type])
     |> then(fn changeset ->
       if get_field(changeset, :enabled) == true do
@@ -101,6 +105,14 @@ defmodule Platform.Projects.ProjectAttribute do
         |> validate_change(:options, fn :options, options ->
           if Enum.count(options) != Enum.count(Enum.uniq(options)) do
             [options: "You may not have duplicate options."]
+          else
+            []
+          end
+        end)
+        # Filters use this value to find incidents where the attribute isn't set
+        |> validate_change(:options, fn :options, options ->
+          if "[Unset]" in options and "[Unset]" not in attribute.options do
+            [options: "\"[Unset]\" is reserved, and cannot be used as an option."]
           else
             []
           end

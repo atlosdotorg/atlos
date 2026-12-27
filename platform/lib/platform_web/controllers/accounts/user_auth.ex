@@ -193,7 +193,11 @@ defmodule PlatformWeb.UserAuth do
   end
 
   defp maybe_store_return_to(%{method: "GET"} = conn) do
-    put_session(conn, :user_return_to, current_path(conn))
+    # The session is stored in a cookie, which can only hold 4096 bytes. Search URLs can be longer.
+    path = current_path(conn)
+    path = if byte_size(path) > 2048, do: conn.request_path, else: path
+
+    put_session(conn, :user_return_to, path)
   end
 
   defp maybe_store_return_to(conn), do: conn

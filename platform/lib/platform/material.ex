@@ -280,7 +280,8 @@ defmodule Platform.Material do
       |> where(
         [m, project_membership: pm],
         pm.role == :owner or pm.role == :manager or
-          (^"Hidden" not in m.attr_restrictions or is_nil(m.attr_restrictions))
+          (not m.deleted and
+             (^"Hidden" not in m.attr_restrictions or is_nil(m.attr_restrictions)))
       )
     end
   end

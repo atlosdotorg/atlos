@@ -21,7 +21,12 @@ config :platform, PlatformWeb.Endpoint,
   url: [host: "localhost"],
   render_errors: [view: PlatformWeb.ErrorView, accepts: ~w(html json), layout: false],
   pubsub_server: Platform.PubSub,
-  live_view: [signing_salt: "ZesKOiEA"]
+  live_view: [signing_salt: "ZesKOiEA"],
+  # Search URLs can be long, since they include every selected filter option. Browsers also send
+  # them as the referrer. Cowboy's limits are 8000 and 4096 bytes by default.
+  http: [
+    protocol_options: [max_request_line_length: 32_768, max_header_value_length: 32_768]
+  ]
 
 # Configures the mailer
 #
