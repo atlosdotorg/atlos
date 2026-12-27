@@ -201,7 +201,10 @@ defmodule Platform.ExportsTest do
       assert slug == media.slug
 
       assert [notification] = notifications(user)
-      assert notification =~ "Your [export](/exports/#{export.id}) of #{project.name} is ready"
+
+      assert notification =~
+               "Your [export](/exports/#{export.id}) of 1 incident in #{project.name} is ready"
+
       # They're probably still waiting for it
       assert_no_email_sent()
 
@@ -485,7 +488,54 @@ defmodule Platform.ExportsTest do
   test "doesn't name a project if the export isn't of a single one", %{user: user} do
     export = prepare!(user, :csv, %{})
     assert [notification] = notifications(user)
-    assert notification =~ "Your [export](/exports/#{export.id}) is ready."
+    assert notification =~ "Your [export](/exports/#{export.id}) of 0 incidents is ready."
+  end
+
+  test "mentions the search in notifications", %{user: user, project: project} do
+    media_fixture(%{project_id: project.id, attr_description: "near a bridge"})
+    prepare!(user, :csv, %{"project_id" => project.id, "query" => " bridge "})
+    # Isn't formatted as markdown, and doesn't become too long
+    prepare!(user, :csv, %{"query" => "*a* [b](/x) " <> String.duplicate("long ", 40)})
+
+    texts =
+      for notification <- notifications(user) do
+        notification
+        |> Platform.Utils.render_markdown()
+        |> Floki.parse_fragment!()
+        |> Floki.text()
+      end
+
+    assert Enum.any?(
+             texts,
+             &(&1 =~ "Your export of 1 incident matching “bridge” in #{project.name} is ready.")
+           )
+
+    assert long = Enum.find(texts, &(&1 =~ "matching “*a* [b](/x) long"))
+    assert long =~ "…” is ready."
+    assert String.length(long) < 250
+  end
+
+  test "lists the current exports of an entire project", %{user: user, project: project} do
+    current = &Exports.current_project_exports(user, &1)
+    assert current.(project.id) == %{}
+
+    # Searches aren't included
+    prepare!(user, :csv, %{"project_id" => project.id, "query" => "bridge"})
+    prepare!(user, :csv, %{})
+    assert current.(project.id) == %{}
+
+    earlier = prepare!(user, :csv, %{"project_id" => project.id})
+    set!(earlier, inserted_at: DateTime.add(earlier.inserted_at, -60))
+    csv = prepare!(user, :csv, %{"project_id" => project.id})
+    full = request!(user, :full, %{"project_id" => project.id})
+    assert %{csv: %{id: csv_id}, full: %{id: full_id, status: :queued}} = current.(project.id)
+    assert {csv_id, full_id} == {csv.id, full.id}
+
+    assert Exports.current_project_exports(user_fixture(), project.id) == %{}
+
+    set!(full, status: :failed)
+    set!(csv, expires_at: DateTime.add(csv.expires_at, -48 * 3600))
+    assert current.(project.id) == %{}
   end
 
   test "sends an email if it took a while", %{user: user, project: project} do
