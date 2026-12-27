@@ -9,6 +9,8 @@ defmodule Platform.ProjectAttributesTest do
   import Platform.ProjectsFixtures
   import Platform.MaterialFixtures
 
+  @max ProjectAttribute.max_options()
+
   # Adds a user-defined-options multi-select ("License Plates") to the project and
   # returns {project, attribute_id}.
   defp project_with_open_attribute(opts \\ []) do
@@ -568,7 +570,7 @@ defmodule Platform.ProjectAttributesTest do
       project = project_fixture()
       media = media_fixture(%{project_id: project.id})
       long = String.duplicate("x", 200)
-      many = Enum.map(1..600, &"tag-#{&1}")
+      many = Enum.map(1..(@max + 1), &"tag-#{&1}")
 
       {:ok, media} =
         Material.update_media_attribute(
@@ -585,7 +587,7 @@ defmodule Platform.ProjectAttributesTest do
       # Now that the options include all of the above, both new and existing tags work
       other = media_fixture(%{project_id: project.id})
       tags = Attribute.get_attribute(:tags, project: project)
-      assert length(Attribute.options(tags)) == 601
+      assert length(Attribute.options(tags)) == @max + 2
 
       for value <- [["tag-1"], ["tag-1", "brand new"], [long, String.duplicate("y", 51)]] do
         assert {:ok, %{attr_tags: ^value}} =
@@ -604,7 +606,7 @@ defmodule Platform.ProjectAttributesTest do
     test "existing options over the limits don't get in the way" do
       long = String.duplicate("x", 60)
       {project, attr_id} = project_with_open_attribute()
-      options = [long | Enum.map(1..600, &"PLATE-#{&1}")]
+      options = [long | Enum.map(1..@max, &"PLATE-#{&1}")]
       project = set_options(project, attr_id, options)
       attribute = Attribute.get_attribute(attr_id, project: project)
       media = media_fixture(%{project_id: project.id})
@@ -630,7 +632,7 @@ defmodule Platform.ProjectAttributesTest do
       {:ok, _} =
         Material.update_media_attribute(media, attribute, value_params(attr_id, ["A", "B"]))
 
-      project = set_options(project, attr_id, Enum.map(1..512, &"PLATE-#{&1}"))
+      project = set_options(project, attr_id, Enum.map(1..@max, &"PLATE-#{&1}"))
       # Without the values that are in use, so not via `get_attribute`
       attribute =
         Projects.get_project_attributes(project) |> Enum.find(&(&1.name == attr_id))
@@ -642,13 +644,13 @@ defmodule Platform.ProjectAttributesTest do
     end
 
     test "making room by removing options that are still in use works" do
-      full = Enum.map(1..512, &"PLATE-#{&1}")
+      full = Enum.map(1..@max, &"PLATE-#{&1}")
       {project, attr_id} = project_with_open_attribute(options: full)
       media = media_fixture(%{project_id: project.id})
       attribute = Attribute.get_attribute(attr_id, project: project)
       {:ok, _} = Material.update_media_attribute(media, attribute, value_params(attr_id, full))
 
-      project = set_options(project, attr_id, Enum.take(full, 500))
+      project = set_options(project, attr_id, Enum.take(full, @max - 12))
       Material.invalidate_attribute_values_cache()
       attribute = Attribute.get_attribute(attr_id, project: project)
       other = media_fixture(%{project_id: project.id})
@@ -657,6 +659,26 @@ defmodule Platform.ProjectAttributesTest do
                Material.update_media_attribute(other, attribute, value_params(attr_id, ["NEW"]))
 
       assert "NEW" in vocabulary(project.id, attr_id)
+    end
+
+    test "whitespace doesn't create blank or near-duplicate options" do
+      {project, attr_id} = project_with_open_attribute(options: ["AB 1", " KEPT "])
+      attribute = Attribute.get_attribute(attr_id, project: project)
+      media = media_fixture(%{project_id: project.id})
+
+      for {value, expected} <- [
+            {[" AB 1 ", "AB 1", "", "  ", "\tNEW\n"], ["AB 1", "NEW"]},
+            # An option that the owner has defined like this is still usable
+            {[" KEPT "], [" KEPT "]},
+            {["", " "], []}
+          ] do
+        assert {:ok, media} =
+                 Material.update_media_attribute(media, attribute, value_params(attr_id, value))
+
+        assert value_of(media, attr_id) == expected
+      end
+
+      assert vocabulary(project.id, attr_id) == ["AB 1", " KEPT ", "NEW"]
     end
 
     test "malformed values are refused instead of raising" do
@@ -740,13 +762,13 @@ defmodule Platform.ProjectAttributesTest do
 
       # When it doesn't fit, the attribute is skipped, but the incident is still copied --
       # including when the project we were given is out of date.
-      set_options(destination, destination_id, Enum.map(1..512, &"PLATE-#{&1}"))
+      set_options(destination, destination_id, Enum.map(1..@max, &"PLATE-#{&1}"))
 
       {:ok, copy} =
         Material.copy_media_to_project_audited(Material.get_media!(media.id), destination, user)
 
       assert value_of(copy, destination_id) == nil
-      assert length(vocabulary(destination.id, destination_id)) == 512
+      assert length(vocabulary(destination.id, destination_id)) == @max
     end
 
     test "moving an incident back to a project" do
@@ -766,7 +788,7 @@ defmodule Platform.ProjectAttributesTest do
 
         # ...or there's no room for it anymore
         {:ok, _} = move.(Material.get_media!(media.id), %{"project_id" => other.id})
-        set_options(project, attr_id, Enum.map(1..512, &"PLATE-#{&1}"))
+        set_options(project, attr_id, Enum.map(1..@max, &"PLATE-#{&1}"))
 
         assert {:error, %{valid?: false}} =
                  move.(Material.get_media!(media.id), %{"project_id" => project.id})
@@ -780,7 +802,7 @@ defmodule Platform.ProjectAttributesTest do
     end
 
     test "previewing an import catches values that only overflow together" do
-      {project, _} = project_with_open_attribute(options: Enum.map(1..510, &"PLATE-#{&1}"))
+      {project, _} = project_with_open_attribute(options: Enum.map(1..(@max - 2), &"PLATE-#{&1}"))
 
       items =
         for plates <- ["A", "A, B", "C", "B, PLATE-1"] do
@@ -809,12 +831,12 @@ defmodule Platform.ProjectAttributesTest do
       # We hold on to an attribute from before the options filled up
       attribute = Attribute.get_attribute(attr_id, project: project)
       _ = Projects.get_project(project.id)
-      set_options(project, attr_id, Enum.map(1..512, &"PLATE-#{&1}"))
+      set_options(project, attr_id, Enum.map(1..@max, &"PLATE-#{&1}"))
       params = value_params(attr_id, ["NEW"])
 
       assert {:error, cs} = Material.update_media_attribute(media, attribute, params)
       assert [message] = errors(cs)
-      assert message =~ "maximum of 512"
+      assert message =~ "maximum of #{@max}"
       assert {:error, _} = Material.update_media_attributes(media, [attribute], params)
       updates = Material.get_media!(media.id).updates
 
@@ -1013,18 +1035,18 @@ defmodule Platform.ProjectAttributesTest do
         )
       end
 
-      full = ["A", "B"] ++ Enum.map(1..510, &"PLATE-#{&1}")
+      full = ["A", "B"] ++ Enum.map(1..(@max - 2), &"PLATE-#{&1}")
       assert {:error, changeset} = submit.(full)
 
       assert Enum.any?(errors_on(changeset).attributes, fn errors ->
-               Enum.any?(errors[:options] || [], &(&1 =~ "there would be 513"))
+               Enum.any?(errors[:options] || [], &(&1 =~ "there would be #{@max + 1}"))
              end)
 
       assert vocabulary(project.id, id) == ["A", "B", "NEW"]
 
       # Removing one makes it fit
       assert {:ok, _} = submit.(tl(full))
-      assert length(vocabulary(project.id, id)) == 512
+      assert length(vocabulary(project.id, id)) == @max
       assert "NEW" in vocabulary(project.id, id)
     end
   end

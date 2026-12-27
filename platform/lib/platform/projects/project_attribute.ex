@@ -5,9 +5,12 @@ defmodule Platform.Projects.ProjectAttribute do
   alias Platform.Material.Attribute
 
   # One ceiling for every option list, hand-written or grown by use. `attributes`
-  # is an embedded JSON column on `projects`, read on nearly every request, so
-  # the list has to stay small either way.
-  @max_options 512
+  # is an embedded JSON column on `projects`, read on nearly every request and
+  # rewritten whenever a value is added, and every option is rendered into the
+  # page wherever the attribute can be edited or filtered. Pages get noticeably
+  # slow at around 5,000 options; going much beyond this needs the options to live
+  # in their own table, and the inputs to search them on the server.
+  @max_options 2000
   @max_option_length 50
 
   def max_options, do: @max_options
@@ -23,9 +26,9 @@ defmodule Platform.Projects.ProjectAttribute do
     field(:options, {:array, :string}, default: [])
 
     # When true, a `:multi_select` attribute behaves like the built-in Tags
-    # attribute: any value may be entered, not just those in `options`, and the
-    # set of suggested values is derived from what's actually in use. Useful for
-    # open-ended entities (license plates, officer IDs, callsigns).
+    # attribute: any value may be entered, not just those in `options`. New values
+    # are added to `options` when they're used. Useful for open-ended entities
+    # (license plates, officer IDs, callsigns).
     field(:allow_user_defined_options, :boolean, default: false)
     # empty string if not a decorator
     field(:decorator_for, :string, default: "")

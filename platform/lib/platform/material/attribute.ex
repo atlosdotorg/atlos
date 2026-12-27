@@ -679,6 +679,7 @@ defmodule Platform.Material.Attribute do
     |> cast(%{}, [])
     |> populate_virtual_data(attribute)
     |> cast_attribute(attribute, attrs, media.id)
+    |> normalize_new_values(attribute)
     |> validate_attribute(attribute, media, opts)
     |> cast_and_validate_virtual_explanation(attrs, attribute)
     |> update_from_virtual_data(attribute)
@@ -1153,6 +1154,38 @@ defmodule Platform.Material.Attribute do
       custom
     end
   end
+
+  # New values become options for the whole project, so don't let whitespace create
+  # blank or near-duplicate ones. Values that already exist are left alone, even if
+  # they have extra whitespace; otherwise, they couldn't be used.
+  defp normalize_new_values(
+         changeset,
+         %Attribute{type: :multi_select, allow_user_defined_options: true, schema_field: field} =
+           attribute
+       )
+       when field in [:value, :project_attributes] do
+    case fetch_change(changeset, field) do
+      {:ok, vals} when is_list(vals) ->
+        existing = MapSet.new(List.wrap(Map.get(changeset.data, field)) ++ options(attribute))
+
+        vals =
+          vals
+          |> Enum.map(fn val ->
+            if is_binary(val) and not MapSet.member?(existing, val),
+              do: String.trim(val),
+              else: val
+          end)
+          |> Enum.reject(&(&1 == ""))
+          |> Enum.uniq()
+
+        put_change(changeset, field, vals)
+
+      _ ->
+        changeset
+    end
+  end
+
+  defp normalize_new_values(changeset, %Attribute{}), do: changeset
 
   # Every value in use of a project attribute that allows user-defined options has to
   # be one of its stored options -- that invariant is what makes turning this

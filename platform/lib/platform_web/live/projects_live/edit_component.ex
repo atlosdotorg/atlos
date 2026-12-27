@@ -523,6 +523,16 @@ defmodule PlatformWeb.ProjectsLive.EditComponent do
             Works like tags: any value can be entered, and values already used in this
             project are suggested.
           </p>
+          <%= if Ecto.Changeset.get_field(@f_attr.source, :allow_user_defined_options) do %>
+            <% used = length(Ecto.Changeset.get_field(@f_attr.source, :options) || []) %>
+            <% max = ProjectAttribute.max_options() %>
+            <p class={["support", used >= max * 0.8 && "!text-critical-600"]}>
+              <%= Formatter.format_number(used) %> of <%= Formatter.format_number(max) %> options used.
+              <%= if used >= max * 0.8 do %>
+                Once the list is full, new values can't be added until you remove unused ones.
+              <% end %>
+            </p>
+          <% end %>
           <%= error_tag(@f_attr, :allow_user_defined_options) %>
         </div>
       <% end %>

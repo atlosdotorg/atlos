@@ -8,6 +8,11 @@ defmodule PlatformWeb.ProjectsLive.BulkUploadLive do
 
   require Logger
 
+  # Sent by the import task once it's done
+  def update(%{import_finished: result}, socket) do
+    {:ok, assign(socket, :import_status, result)}
+  end
+
   def update(
         %{project: project, current_user: current_user} = _assigns,
         socket
@@ -28,6 +33,9 @@ defmodule PlatformWeb.ProjectsLive.BulkUploadLive do
      |> assign(:decoding_errors, [])
      |> assign(:changesets, [])
      |> assign(:uploaded_files, [])
+     # Kept if the project is updated while importing. Either `nil`, `:running`, or
+     # `%{total: total, failures: [{row, errors}]}`.
+     |> assign_new(:import_status, fn -> nil end)
      |> allow_upload(:bulk_upload,
        accept: ~w(.csv),
        max_entries: 1,
@@ -114,7 +122,7 @@ defmodule PlatformWeb.ProjectsLive.BulkUploadLive do
 
   def handle_event("reset", _params, socket) do
     {:ok, s} = update(socket.assigns, socket)
-    {:noreply, s}
+    {:noreply, s |> assign(:import_status, nil)}
   end
 
   def handle_event("save", _params, socket) do
@@ -129,6 +137,8 @@ defmodule PlatformWeb.ProjectsLive.BulkUploadLive do
       raise "No permission"
     end
 
+    live_view = self()
+
     Task.start(fn ->
       Auditor.log(
         :bulk_upload,
@@ -136,19 +146,40 @@ defmodule PlatformWeb.ProjectsLive.BulkUploadLive do
         socket
       )
 
-      socket.assigns.import_items
-      |> Enum.each(fn item ->
-        # The items were valid when we previewed them, but the project might have
-        # changed since; don't let one refused incident take down the rest.
-        with {:error, changeset} <- Material.bulk_import_create(item, socket.assigns.project) do
-          Logger.error(
-            "Could not import incident: #{inspect(extract_errors(changeset, socket.assigns.project))}"
-          )
-        end
-      end)
+      failures =
+        socket.assigns.import_items
+        |> Enum.with_index(1)
+        |> Enum.flat_map(fn {item, row} ->
+          case import_item(item, socket.assigns.project) do
+            :ok ->
+              []
+
+            {:error, errors} ->
+              Logger.error("Could not import row #{row}: #{inspect(errors)}")
+              [{row, errors}]
+          end
+        end)
+
+      # Does nothing if the user has left the page
+      send_update(live_view, socket.assigns.myself,
+        import_finished: %{total: length(socket.assigns.import_items), failures: failures}
+      )
     end)
 
-    {:noreply, socket |> assign(:stage, "Next steps")}
+    {:noreply, socket |> assign(:stage, "Next steps") |> assign(:import_status, :running)}
+  end
+
+  # The items were valid when we previewed them, but the project might have changed
+  # since; don't let one refused incident take down the rest.
+  defp import_item(item, project) do
+    case Material.bulk_import_create(item, project) do
+      {:ok, _} -> :ok
+      {:error, changeset} -> {:error, extract_errors(changeset, project)}
+    end
+  rescue
+    error ->
+      Logger.error(Exception.format(:error, error, __STACKTRACE__))
+      {:error, %{"error" => ["Something went wrong while importing this row."]}}
   end
 
   defp extract_errors(changeset, project) do
@@ -185,6 +216,65 @@ defmodule PlatformWeb.ProjectsLive.BulkUploadLive do
     |> List.flatten()
     |> Enum.filter(fn {_, errors} -> length(errors) > 0 end)
     |> Enum.into(%{})
+  end
+
+  defp row_errors(assigns) do
+    ~H"""
+    <div class="-mt-2">
+      <%= for {key, errors} <- @errors do %>
+        <p>
+          <span class="badge ~critical">
+            <%= key |> to_string() |> String.replace_prefix("attr_", "") %>
+          </span>
+          <%= Enum.join(errors, ",") %>
+        </p>
+      <% end %>
+    </div>
+    """
+  end
+
+  defp import_status(%{status: :running} = assigns) do
+    ~H"""
+    <aside class="bg-positive-100 rounded-lg border border-positive-600 text-positive-700 text-sm p-4 mb-4">
+      <p>
+        <strong class="font-medium text-positive-800">Your import has begun!</strong>
+        It will continue in the background, even if you close this tab. Keep the tab open to find out whether any rows couldn't be imported.
+      </p>
+    </aside>
+    """
+  end
+
+  defp import_status(%{status: %{failures: []}} = assigns) do
+    ~H"""
+    <aside class="bg-positive-100 rounded-lg border border-positive-600 text-positive-700 text-sm p-4 mb-4">
+      <p>
+        <strong class="font-medium text-positive-800">Your import is complete.</strong>
+        Imported <%= @status.total %> of <%= @status.total %> incidents.
+      </p>
+    </aside>
+    """
+  end
+
+  defp import_status(assigns) do
+    ~H"""
+    <div class="rounded-md bg-critical-50 p-4 border-critical-600 border mb-4 text-sm text-critical-700 prose prose-sm max-w-full">
+      <p>
+        <strong class="font-semibold text-critical-600">
+          Some rows couldn't be imported.
+        </strong>
+        Imported <%= @status.total - length(@status.failures) %> of <%= @status.total %> incidents. To add the rest, upload a file with only the rows below, once you have fixed them.
+      </p>
+      <div class="flex flex-col divide-y">
+        <article
+          :for={{row, errors} <- @status.failures}
+          class="py-2 border-t border-t-critical-300 flex flex-col lg:flex-row"
+        >
+          <strong class="font-semibold text-critical-600 lg:w-1/6 mt-2">Row <%= row %></strong>
+          <.row_errors errors={errors} />
+        </article>
+      </div>
+    </div>
+    """
   end
 
   def render(assigns) do
@@ -280,6 +370,7 @@ defmodule PlatformWeb.ProjectsLive.BulkUploadLive do
             active={@stage}
           />
           <hr class="sep" />
+          <.import_status :if={not is_nil(@import_status)} status={@import_status} />
           <%= case @stage do %>
             <% "Upload incidents" -> %>
               <form phx-change="validate" phx-submit="save" phx-target={@myself} id="upload-form">
@@ -482,22 +573,7 @@ defmodule PlatformWeb.ProjectsLive.BulkUploadLive do
                               <strong class="font-semibold text-critical-600 lg:w-1/6 mt-2">
                                 Row <%= idx %>
                               </strong>
-                              <div class="-mt-2">
-                                <%= for {key, errors} <- extract_errors(changeset, @project) |> Map.to_list() do %>
-                                  <p>
-                                    <% label = to_string(key) %>
-                                    <span class="badge ~critical">
-                                      <%= if String.starts_with?(label, "attr_"),
-                                        do: String.slice(label, 5..String.length(label)),
-                                        else: label %>
-                                    </span>
-                                    <%= Enum.join(
-                                      errors,
-                                      ","
-                                    ) %>
-                                  </p>
-                                <% end %>
-                              </div>
+                              <.row_errors errors={extract_errors(changeset, @project)} />
                             </article>
                           <% end %>
                         </div>
@@ -582,13 +658,8 @@ defmodule PlatformWeb.ProjectsLive.BulkUploadLive do
                 </button>
               <% end %>
             <% "Next steps" -> %>
-              <aside class="bg-positive-100 rounded-lg border border-positive-600 text-positive-700 text-sm p-4 -mt-4">
-                <p>
-                  <strong class="font-medium text-positive-800">Your import has begun!</strong>
-                  It will continue in the background. You can safely close this tab.
-                </p>
-              </aside>
               <button
+                :if={@import_status != :running}
                 type="button"
                 phx-click="reset"
                 phx-target={@myself}
