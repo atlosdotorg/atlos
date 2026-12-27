@@ -63,7 +63,7 @@ We think Atlos is a great tool for collaboration at scale, but it's not the best
 - **CSV export—** Anyone on Atlos can export the results of any search to a CSV.
 - **Full project export—** Project owners and managers can export all project data, including media, changelogs of each incidents, and more. 
 
-Atlos prepares exports in the background. If you stay on the page, the download starts automatically once your export is ready. If you leave, you'll receive a notification with a link to download it, as well as an email if the export took longer than a minute. Exports are available for 24 hours, after which they're deleted. The **Export** section of a project's **Manage** page shows the progress of exports of the entire project, and lets you download them again until they expire. To see the progress of a search's export again, export the same search while it's still being prepared.
+Atlos prepares exports in the background. If you stay on the page, the download starts automatically once your export is ready. You'll also receive a notification with a link to download it, as well as an email if the export took longer than a minute. Exports are available for 24 hours, after which they're deleted.
 
 ### Export data to a CSV
 To export all of a project’s data:
@@ -71,12 +71,16 @@ To export all of a project’s data:
 2. Navigate to the **Manage** page of the project whose data you wish to export. 
 3. In the **Export** section, click **Spreadsheet (CSV)**. 
 
-To export the results of any search to a CSV, click {{< icon "download" >}} &nbsp;in the search bar. 
+The button turns into the progress of your export, and then into a **Download** button. You can leave the page and come back to it. To export newer data before your export expires, click **Export again**.
+
+To export the results of any search to a CSV, click {{< icon "download" >}} &nbsp;in the search bar. A dialog shows the progress of your export. If you close it, you can see the progress again by exporting the same search while it's still being prepared. Once your export is ready, you'll find the link to download it in your notifications.
 
 ### Export all project data
 Not all of a project's data is captured in a CSV. To export all project data—including media, metadata, the project's data model, and updates to each incident:
 1. Navigate to **Projects** page.
 2. Navigate to the **Manage** page of the project whose data you wish to export. 
-3. In the **Export** section, click **All Data and Media (ZIP)**. 
+3. In the **Export** section, click **All Data & Media (ZIP)**. 
+
+As with CSV exports of a project, the button shows the progress, and you can leave the page in the meantime.
 
 Note that full exports are slow, may be gigabytes in size, and are expensive for us to run. We recommend you only begin a full export when absolutely necessary.

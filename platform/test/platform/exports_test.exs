@@ -555,6 +555,19 @@ defmodule Platform.ExportsTest do
     refute email.text_body =~ reload(export).file_key
   end
 
+  test "doesn't mention the search in emails", %{user: user, project: project} do
+    export = request!(user, :csv, %{"project_id" => project.id, "query" => "bridge"})
+    set!(export, inserted_at: DateTime.add(export.inserted_at, -120))
+    assert :ok = run(export)
+
+    assert_receive {:email, email}
+    assert email.text_body =~ "Your Atlos export of 0 incidents in #{project.name} is ready"
+    refute email.text_body =~ "bridge"
+    refute to_string(email.html_body) =~ "bridge"
+    assert [notification] = notifications(user)
+    assert notification =~ "matching “bridge”"
+  end
+
   test "shows the progress while preparing", %{user: user, project: project} do
     medias = for _ <- 1..3, do: media_fixture(%{project_id: project.id})
     test = self()
