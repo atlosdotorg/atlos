@@ -1,6 +1,7 @@
 defmodule PlatformWeb.ExportsLiveTest do
   use PlatformWeb.ConnCase, async: true
 
+  import Ecto.Query
   import Phoenix.LiveViewTest
   import Platform.AccountsFixtures
   import Platform.MaterialFixtures
@@ -11,6 +12,8 @@ defmodule PlatformWeb.ExportsLiveTest do
 
   @csv "[phx-click=request_export][phx-value-type=csv]"
   @full "[phx-click=request_export][phx-value-type=full]"
+
+  @dialog "#modal-export-dialog"
 
   setup :register_and_log_in_user
 
@@ -33,6 +36,13 @@ defmodule PlatformWeb.ExportsLiveTest do
     )
   end
 
+  # Of everything in the project, as opposed to a search
+  defp whole(project, attrs), do: Map.put(attrs, :params, %{"project_id" => project.id})
+
+  defp search(project), do: %{params: %{"project_id" => project.id, "query" => "bridge"}}
+
+  defp complete(), do: %{status: :complete, file_size: 1, expires_at: in_an_hour()}
+
   defp in_an_hour(), do: DateTime.utc_now() |> DateTime.add(3600) |> DateTime.truncate(:second)
 
   defp log_in_member(project, role) do
@@ -43,14 +53,18 @@ defmodule PlatformWeb.ExportsLiveTest do
     log_in_user(Phoenix.ConnTest.build_conn(), member)
   end
 
+  defp broadcast(user, export, attrs) do
+    export = export |> Ecto.Changeset.change(attrs) |> Repo.update!(force: true)
+    Phoenix.PubSub.broadcast(Platform.PubSub, "exports:#{user.id}", {:export_updated, export})
+  end
+
   # Events have been received by the time that `render/1` returns
   defp refute_download(), do: refute_received({_ref, {:push_event, "download", _}})
 
   describe "project page" do
     test "exports a spreadsheet and downloads it once", context do
       %{conn: conn, user: user, project: project} = context
-      {:ok, view, html} = live(conn, "/projects/#{project.id}/edit")
-      refute html =~ "Recent Exports"
+      {:ok, view, _} = live(conn, "/projects/#{project.id}/edit")
 
       view |> element(@csv) |> render_click()
 
@@ -62,8 +76,9 @@ defmodule PlatformWeb.ExportsLiveTest do
 
       html = render(view)
       assert html =~ "Your export is ready"
-      refute html =~ "preparing your export"
-      assert has_element?(view, "#export-#{export.id} a[href='#{path}'][target=_blank]")
+      refute html =~ "You can leave this page"
+      assert has_element?(view, "#export-csv a[href='#{path}'][target=_blank]")
+      refute has_element?(view, "#export-full a")
 
       send(view.pid, {:export_updated, export})
       render(view)
@@ -72,11 +87,17 @@ defmodule PlatformWeb.ExportsLiveTest do
       assert conn |> get(path) |> response(200) =~ "a river"
 
       # Someone else's exports aren't shown
-      refute log_in_member(project, :manager)
-             |> live("/projects/#{project.id}/edit")
-             |> elem(2) =~ "Recent Exports"
+      {:ok, other_view, _} =
+        project |> log_in_member(:manager) |> live("/projects/#{project.id}/edit")
 
-      assert Platform.Exports.list_recent_exports(user, project.id) |> length() == 1
+      refute has_element?(other_view, "#export-csv a")
+
+      # They might want a file with newer data
+      view |> element("#export-csv button", "Export again") |> render_click()
+      assert [_, _] = exports = Repo.all(from(e in Export, where: e.user_id == ^user.id))
+      assert %{id: new_id} = Enum.find(exports, &(&1.id != export.id))
+      new_path = "/exports/#{new_id}"
+      assert_push_event(view, "download", %{url: ^new_path})
     end
 
     test "exports everything", %{conn: conn, project: project} do
@@ -86,7 +107,8 @@ defmodule PlatformWeb.ExportsLiveTest do
       assert [%Export{type: :full, status: :complete} = export] = Repo.all(Export)
       path = "/exports/#{export.id}"
       assert_push_event(view, "download", %{url: ^path})
-      assert view |> element("#export-#{export.id}") |> render() =~ "All data and media (ZIP)"
+      assert has_element?(view, "#export-full a[href='#{path}']", "Download")
+      assert has_element?(view, @csv, "Spreadsheet (CSV)")
     end
 
     test "only lets managers export everything", %{project: project} do
@@ -100,15 +122,15 @@ defmodule PlatformWeb.ExportsLiveTest do
     end
 
     test "shows the progress of exports", %{conn: conn, user: user, project: project} do
-      export = insert_export(user, project, %{status: :queued})
+      export = insert_export(user, project, whole(project, %{type: :full}))
       {:ok, view, _} = live(conn, "/projects/#{project.id}/edit")
-      row = fn -> view |> element("#export-#{export.id}") |> render() end
+      row = fn -> view |> element("#export-full") |> render() end
       assert row.() =~ "Waiting to start"
+      refute has_element?(view, @full)
+      assert has_element?(view, @csv)
+      assert render(view) =~ "You can leave this page"
 
-      update = fn attrs ->
-        export = export |> Ecto.Changeset.change(attrs) |> Repo.update!(force: true)
-        Phoenix.PubSub.broadcast(Platform.PubSub, "exports:#{user.id}", {:export_updated, export})
-      end
+      update = &broadcast(user, export, &1)
 
       update.(%{status: :running})
       assert row.() =~ "Preparing"
@@ -128,16 +150,38 @@ defmodule PlatformWeb.ExportsLiveTest do
         expires_at: in_an_hour()
       })
 
-      assert row.() =~ "Download"
-      assert row.() =~ "4.2 MB"
+      assert row.() =~ ~r/Download\s+4.2 MB/
       assert row.() =~ "3 files could not be retrieved"
       # It wasn't requested from this page
       refute_download()
       refute render(view) =~ "Your export is ready"
+      refute render(view) =~ "You can leave this page"
+    end
 
-      update.(%{status: :failed})
-      assert row.() =~ "Failed"
-      refute row.() =~ "Download"
+    test "tells the user if an export fails that they came back to", context do
+      %{conn: conn, user: user, project: project} = context
+      export = insert_export(user, project, whole(project, %{type: :full}))
+      other = insert_export(user, project, %{params: %{"query" => "bridge"}})
+      {:ok, view, _} = live(conn, "/projects/#{project.id}/edit")
+
+      broadcast(user, other, %{status: :failed, params: %{}})
+      refute render(view) =~ "prepare your export"
+
+      broadcast(user, export, %{status: :failed, params: %{}})
+      assert render(view) =~ "prepare your export. Please try again."
+      assert has_element?(view, @full)
+    end
+
+    test "doesn't show exports of searches", context do
+      %{conn: conn, user: user, project: project} = context
+
+      insert_export(user, project, %{
+        params: %{"project_id" => project.id, "query" => "bridge"}
+      })
+
+      {:ok, view, _} = live(conn, "/projects/#{project.id}/edit")
+      assert has_element?(view, @csv, "Spreadsheet (CSV)")
+      refute render(view) =~ "Waiting to start"
     end
 
     test "doesn't offer exports that have expired", context do
@@ -149,11 +193,10 @@ defmodule PlatformWeb.ExportsLiveTest do
             %{status: :expired, expires_at: past},
             %{status: :complete, file_size: 1, expires_at: past}
           ] do
-        export = insert_export(user, project, attrs)
+        insert_export(user, project, whole(project, attrs))
         {:ok, view, _} = live(conn, "/projects/#{project.id}/edit")
-        row = view |> element("#export-#{export.id}") |> render()
-        assert row =~ "Expired"
-        refute row =~ "Download"
+        assert has_element?(view, @csv, "Spreadsheet (CSV)")
+        refute has_element?(view, "#export-csv a")
       end
     end
 
@@ -163,15 +206,15 @@ defmodule PlatformWeb.ExportsLiveTest do
       export = insert_export(user, project, %{params: %{"project_id" => project.id}})
 
       {:ok, view, _} = live(conn, "/projects/#{project.id}/edit")
-      assert view |> element(@csv) |> render_click() =~ "preparing your export"
+      # Requested in another tab, so this one isn't waiting for it yet
+      assert view |> render_click("request_export", %{"type" => "csv"}) =~ "Waiting to start"
 
-      send(view.pid, {:export_updated, %{export | status: :running}})
-      assert render(view) =~ "preparing your export"
+      broadcast(user, export, %{status: :running})
+      assert render(view) =~ "Preparing"
 
-      send(view.pid, {:export_updated, %{export | status: :failed}})
-      html = render(view)
-      assert html =~ "prepare your export. Please try again."
-      refute html =~ "preparing your export"
+      broadcast(user, export, %{status: :failed, params: %{}})
+      assert render(view) =~ "prepare your export. Please try again."
+      assert has_element?(view, @csv)
       refute_download()
     end
 
@@ -180,7 +223,7 @@ defmodule PlatformWeb.ExportsLiveTest do
       export = insert_export(user, project, %{params: %{"project_id" => project.id}})
 
       {:ok, view, _} = live(conn, "/projects/#{project.id}/edit")
-      view |> element(@csv) |> render_click()
+      render_click(view, "request_export", %{"type" => "csv"})
 
       {:ok, view, _} = live(conn, "/projects/#{project.id}/edit")
 
@@ -214,7 +257,90 @@ defmodule PlatformWeb.ExportsLiveTest do
       refute csv =~ "a river"
 
       {:ok, view, _} = live(conn, "/projects/#{project.id}/edit")
-      assert view |> element("#export-#{export.id}") |> render() =~ "Search results (CSV)"
+      refute has_element?(view, "#export-csv a")
+    end
+
+    test "shows the progress in a dialog", %{conn: conn, user: user} = context do
+      %{project: project} = context
+      url = "/incidents?project_id=#{project.id}&query=bridge"
+      export = insert_export(user, project, search(project))
+      {:ok, view, _} = live(conn, url)
+      refute has_element?(view, @dialog)
+
+      # The user is already waiting for this export
+      view |> element("[phx-click=request_export]") |> render_click()
+      assert has_element?(view, @dialog, "Waiting to start")
+      assert [_] = Repo.all(Export)
+
+      broadcast(user, export, %{status: :running, incidents_done: 1, incidents_total: 4})
+      assert view |> element(@dialog) |> render() =~ "width: 25.0%"
+
+      # Other exports don't matter
+      other = insert_export(user, project, %{})
+      broadcast(user, other, %{status: :running, incidents_done: 3, incidents_total: 4})
+      broadcast(user, other, %{status: :failed})
+      assert view |> element(@dialog) |> render() =~ "width: 25.0%"
+
+      view |> element("#{@dialog} button[phx-click=close_modal]") |> render_click()
+      refute has_element?(view, @dialog)
+      broadcast(user, export, %{status: :running, incidents_done: 2, incidents_total: 4})
+      refute has_element?(view, @dialog)
+
+      view |> element("[phx-click=request_export]") |> render_click()
+      assert view |> element(@dialog) |> render() =~ "width: 50.0%"
+
+      broadcast(user, export, complete())
+      assert has_element?(view, @dialog, "Your export is ready")
+      assert has_element?(view, "#{@dialog} a[href='/exports/#{export.id}']", "Download")
+      assert_push_event(view, "download", %{url: _})
+    end
+
+    test "downloads the export if the dialog was closed", context do
+      %{conn: conn, user: user, project: project} = context
+      export = insert_export(user, project, search(project))
+      {:ok, view, _} = live(conn, "/incidents?project_id=#{project.id}&query=bridge")
+      view |> element("[phx-click=request_export]") |> render_click()
+      # When clicking outside of it, for example
+      render_click(view, "close_modal", %{})
+
+      broadcast(user, export, complete())
+      assert render(view) =~ "Your export is ready"
+      refute has_element?(view, @dialog)
+      assert_push_event(view, "download", %{url: _})
+    end
+
+    test "lets the user try again if the export fails", context do
+      %{conn: conn, user: user, project: project} = context
+      export = insert_export(user, project, search(project))
+      {:ok, view, _} = live(conn, "/incidents?project_id=#{project.id}&query=bridge")
+      view |> element("[phx-click=request_export]") |> render_click()
+
+      broadcast(user, export, %{status: :failed, params: %{}})
+      assert has_element?(view, @dialog, "prepare your export")
+      refute_download()
+
+      view |> element("#{@dialog} button", "Try again") |> render_click()
+      assert has_element?(view, @dialog, "Your export is ready")
+      assert [new] = Repo.all(from(e in Export, where: e.id != ^export.id))
+      assert %{status: :complete, params: %{"query" => "bridge"}} = new
+
+      # Clicking twice shouldn't cause problems
+      render_click(view, "close_modal", %{})
+      render_click(view, "retry_export", %{})
+      refute has_element?(view, @dialog)
+    end
+
+    test "closes the dialog if the user lost access", context do
+      %{conn: conn, user: user, project: project} = context
+      export = insert_export(user, project, search(project))
+      {:ok, view, _} = live(conn, "/incidents?project_id=#{project.id}&query=bridge")
+      view |> element("[phx-click=request_export]") |> render_click()
+
+      # They have a different role now
+      broadcast(user, export, Map.put(complete(), :project_roles, %{project.id => "viewer"}))
+      refute has_element?(view, @dialog)
+      assert render(view) =~ "have permission to download this export"
+      refute_download()
     end
 
     test "exports from every kind of view", %{conn: conn} do
@@ -230,6 +356,7 @@ defmodule PlatformWeb.ExportsLiveTest do
       {:ok, view, _} = live(conn, "/incidents?project_id=#{project.id}")
       view |> element("[phx-click=request_export]") |> render_click()
       assert render(view) =~ "have permission to export this data"
+      refute has_element?(view, @dialog)
       refute_download()
     end
   end

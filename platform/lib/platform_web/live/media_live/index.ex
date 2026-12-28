@@ -420,7 +420,15 @@ defmodule PlatformWeb.MediaLive.Index do
   end
 
   def handle_event("request_export", _params, socket) do
-    {:noreply, request_export(socket, :csv, socket.assigns.query_params)}
+    {:noreply, request_export_with_dialog(socket, :csv, socket.assigns.query_params)}
+  end
+
+  def handle_event("retry_export", _params, socket) do
+    {:noreply, retry_export(socket)}
+  end
+
+  def handle_event("close_modal", _params, socket) do
+    {:noreply, close_export_dialog(socket)}
   end
 
   def handle_info({:export_updated, export}, socket) do
@@ -446,6 +454,11 @@ defmodule PlatformWeb.MediaLive.Index do
         {:refresh_data},
         socket
       ) do
-    {:noreply, handle_params_internal(socket.assigns.query_params, socket)}
+    # A bulk action refreshes the data right before it completes. Keep showing its status: if we removed it
+    # here, its result could arrive while the browser is still fading it out, and disappear along with it.
+    {:noreply,
+     socket.assigns.query_params
+     |> handle_params_internal(socket)
+     |> assign(:bulk_background_task, socket.assigns.bulk_background_task)}
   end
 end

@@ -19,6 +19,7 @@ defmodule Platform.Exports do
   alias Platform.Projects
   alias Platform.Projects.ProjectMembership
   alias Platform.Repo
+  alias Platform.Utils
   alias PlatformWeb.Router.Helpers, as: Routes
 
   require Logger
@@ -97,15 +98,20 @@ defmodule Platform.Exports do
   end
 
   @doc """
-  The user's most recent exports of the given project, newest first.
+  The user's newest export of each type that contains the whole project, and that they are waiting for or can
+  download. Exports of a search within the project aren't included.
   """
-  def list_recent_exports(%User{} = user, project_id, limit \\ 5) do
+  def current_project_exports(%User{} = user, project_id) do
     from(e in Export,
       where: e.user_id == ^user.id and e.project_id == ^project_id,
-      order_by: [desc: e.inserted_at, desc: e.id],
-      limit: ^limit
+      where: e.status in [:queued, :running, :complete],
+      where: e.params == ^%{"project_id" => project_id},
+      distinct: e.type,
+      order_by: [desc: e.inserted_at, desc: e.id]
     )
     |> Repo.all()
+    |> Enum.filter(&(Export.active?(&1) or can_download?(user, &1)))
+    |> Map.new(&{&1.type, &1})
   end
 
   def get_export(id) do
@@ -355,12 +361,12 @@ defmodule Platform.Exports do
   end
 
   defp fail(export) do
-    with {:ok, %Export{user_id: user_id}} when user_id != nil <-
+    with {:ok, %Export{user_id: user_id} = export} when user_id != nil <-
            save(export, %{status: :failed, params: %{}}),
          %User{} = user <- Repo.get(User, user_id) do
       Notifications.send_message_notification_to_user(
         user,
-        "We couldn't prepare your export. Please try again, or contact us if this keeps happening."
+        "We couldn't prepare your export#{of_project(export, &Utils.escape_markdown_string/1)}. Please try again, or contact us if this keeps happening."
       )
     end
 
@@ -373,12 +379,14 @@ defmodule Platform.Exports do
     path = Routes.export_path(PlatformWeb.Endpoint, :download, export.id)
     url = Routes.export_url(PlatformWeb.Endpoint, :download, export.id)
     name = if export.type == :full, do: "full project export", else: "export"
+    escape = &Utils.escape_markdown_string/1
 
     Notifications.send_message_notification_to_user(
       user,
-      "Your [#{name}](#{path}) is ready. Please download it in the next #{@hours_available} hours, after which it will be deleted."
+      "Your [#{name}](#{path})#{of_contents(export, escape)} is ready. Please download it in the next #{@hours_available} hours, after which it will be deleted."
     )
 
+    # The names of projects and what people search for can be sensitive, so emails don't mention them
     if DateTime.diff(export.completed_at, export.inserted_at) > @email_after_seconds do
       Mailer.construct_and_send(user.email, "Your Atlos export is ready", """
       Your Atlos #{name} is ready. You can download it here:
@@ -387,6 +395,28 @@ defmodule Platform.Exports do
 
       Please download it in the next #{@hours_available} hours, after which it will be deleted.
       """)
+    end
+  end
+
+  # So that people can tell their exports apart
+  defp of_contents(%Export{type: :full} = export, format), do: of_project(export, format)
+
+  defp of_contents(%Export{type: :csv, incidents_total: total} = export, format) do
+    query = String.trim(export.params["query"] || "")
+    project = export.project_id && Projects.get_project(export.project_id)
+
+    Enum.join([
+      " of #{Formatter.format_number(total)} #{Utils.pluralize(total, "incident")}",
+      if(query != "", do: " matching “#{query |> Utils.truncate(80) |> format.()}”"),
+      if(project, do: " in #{format.(project.name)}")
+    ])
+  end
+
+  # Exports of incidents from several projects don't have one.
+  defp of_project(export, format) do
+    case export.project_id && Projects.get_project(export.project_id) do
+      nil -> ""
+      project -> " of #{format.(project.name)}"
     end
   end
 
