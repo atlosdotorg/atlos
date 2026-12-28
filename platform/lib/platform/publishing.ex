@@ -102,6 +102,7 @@ defmodule Platform.Publishing do
          incidents: length(site.incidents),
          status_counts: status_counts(project, settings),
          examples: examples(publishable, project),
+         first_slug: List.first(site.incidents, %{slug: nil}).slug,
          files: length(site.files),
          left_out: site.left_out,
          mentions: find_mentions(site),

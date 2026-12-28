@@ -31,6 +31,7 @@ import Alpine from 'alpinejs'
 import tippy from 'tippy.js';
 import Mark from 'mark.js';
 import { InfiniteScroll } from "./infinite_scroll";
+import { SitePreview, SiteDownload } from "./publishing";
 import { setupTextboxInteractivity } from "./textbox_interactivity";
 import { initialize as initializeKeyboardFormSubmits } from "./keyboard_form_submit";
 import { initialize as initializeFormUnloadWarning } from "./form_warnings";
@@ -67,6 +68,8 @@ Hooks.ScrollToTop = {
     }
 }
 Hooks.InfiniteScroll = InfiniteScroll;
+Hooks.SitePreview = SitePreview;
+Hooks.SiteDownload = SiteDownload;
 Hooks.Sortable = {
     mounted() {
         // To use the sorter, create an element with `data-list_id` and

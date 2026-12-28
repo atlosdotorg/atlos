@@ -15,7 +15,7 @@ defmodule PlatformWeb.PublishController do
   alias Platform.Publishing.Renderer
   alias PlatformWeb.Errors.NotFound
 
-  def download(conn, %{"id" => id}) do
+  def download(conn, %{"id" => id} = params) do
     project = get_project!(conn, id)
 
     case build(conn, project) do
@@ -31,6 +31,7 @@ defmodule PlatformWeb.PublishController do
 
         conn =
           conn
+          |> put_download_started(params["token"])
           |> put_resp_content_type("application/zip")
           |> put_resp_header(
             "content-disposition",
@@ -50,6 +51,19 @@ defmodule PlatformWeb.PublishController do
         conn
         |> put_flash(:error, "The site isn't ready to publish yet. See what's left to do below.")
         |> redirect(to: "/projects/#{project.id}/publish")
+    end
+  end
+
+  # Tells the page that asked that its download has started. The page has to read it.
+  defp put_download_started(conn, token) do
+    if is_binary(token) and token =~ ~r/\A[0-9a-f]{1,64}\z/ do
+      put_resp_cookie(conn, "publish_download", token,
+        http_only: false,
+        same_site: "Lax",
+        max_age: 60
+      )
+    else
+      conn
     end
   end
 
@@ -124,7 +138,11 @@ defmodule PlatformWeb.PublishController do
   defp send_bundled(conn, path) do
     case List.keyfind(Renderer.bundle(), path, 0) do
       {_, local} ->
-        conn |> put_resp_content_type(MIME.from_path(path)) |> send_file(200, local)
+        conn
+        |> put_resp_content_type(MIME.from_path(path))
+        # The same for everyone, and loaded again after each change on the Publish page
+        |> put_resp_header("cache-control", "private, max-age=600")
+        |> send_file(200, local)
 
       nil ->
         raise NotFound, "Not found"

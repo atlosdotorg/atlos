@@ -328,6 +328,19 @@ defmodule Platform.PublishingExportTest do
     end
   end
 
+  test "a download tells the page that asked for it that it has started", context do
+    incident(context.project, %{}, [])
+    project = save!(context, %{})
+    path = "/projects/#{project.id}/publish/download"
+
+    conn = post(context.conn, path, %{"token" => "ab12"})
+    assert %{value: "ab12", http_only: false} = conn.resp_cookies["publish_download"]
+
+    for token <- ["a; Domain=x", "", %{"a" => "b"}] do
+      refute post(context.conn, path, %{"token" => token}).resp_cookies["publish_download"]
+    end
+  end
+
   test "text that names an Atlos user stops the download", context do
     incident(context.project, %{attr_description: "Found by @#{context.owner.username}"}, [])
     project = save!(context, %{})
@@ -377,13 +390,13 @@ defmodule Platform.PublishingExportTest do
       {:ok, view, _} = live(conn, "/projects/#{project.id}/publish")
       assert has_element?(view, "#publish-checks a[href='#publish-media']")
       assert has_element?(view, "#publish-count", "1 incident")
-      refute has_element?(view, "a", "Preview")
+      refute has_element?(view, "#publish-live")
 
       form = &(view |> form("#publish-form", settings: &1) |> render_change())
 
       html = form.(%{source_media: "links"})
       assert html =~ "Ready."
-      assert has_element?(view, "a", "Preview")
+      assert has_element?(view, "#publish-live")
       assert %{source_media: :links} = Repo.get!(Project, project.id).publishing_settings
 
       # Personal information is added one by one, and counted only then
@@ -438,7 +451,7 @@ defmodule Platform.PublishingExportTest do
       extra.("map")
       assert form.(%{map_provider: "custom"}) =~ "Add the address of your map style"
       assert has_element?(view, "#publish-checks", "Fix the problem")
-      refute has_element?(view, "a", "Preview")
+      refute has_element?(view, "#publish-live")
       assert Repo.get!(Project, project.id).publishing_settings.map_provider == :openfreemap
     end
 
@@ -532,7 +545,7 @@ defmodule Platform.PublishingExportTest do
       {:ok, view, _} = live(context.conn, "/projects/#{context.project.id}/publish")
       assert has_element?(view, "#publish-checks", "PUB-#{media.slug}")
       assert has_element?(view, "#publish-checks", context.owner.username)
-      refute has_element?(view, "a", "Preview")
+      refute has_element?(view, "#publish-live")
     end
   end
 

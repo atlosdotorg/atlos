@@ -1,0 +1,115 @@
+// The Publish page; see PublishComponent
+
+const SIZES = { phone: 390, desktop: 1280 };
+
+// Shows the public site beside the choices, and loads it again when they change.
+// The server says what changed with `data-version`, and with `data-show` where in the
+// site to see it: "intro", or the slug of an incident.
+export const SitePreview = {
+    mounted() {
+        this.box = this.el.querySelector("[data-frame]");
+        this.version = this.el.dataset.version;
+        this.resizer = new ResizeObserver(() => this.fit());
+        this.resizer.observe(this.box);
+        this.load();
+    },
+    updated() {
+        this.fit();
+        if (this.el.dataset.version == this.version) return;
+        this.version = this.el.dataset.version;
+        clearTimeout(this.timer);
+        this.timer = setTimeout(() => this.load(), 500);
+    },
+    destroyed() {
+        clearTimeout(this.timer);
+        this.resizer.disconnect();
+    },
+    // The new one loads behind the old one, so that nothing flashes
+    load() {
+        const next = document.createElement("iframe");
+        next.title = "Preview of your site";
+        next.className = "absolute top-0 left-0 border-0 bg-white";
+        next.style.opacity = "0";
+        next.src = this.el.dataset.src + this.address();
+        this.next?.remove();
+        this.next = next;
+        next.addEventListener("load", () => setTimeout(() => {
+            if (this.next != next) return;
+            this.frame?.remove();
+            this.frame = next;
+            this.next = null;
+            // The details of the incident are what changed, and are below its photo. Not
+            // scrollIntoView, which would scroll this page too.
+            const body = next.contentDocument?.querySelector(".panel .body");
+            const details = body?.querySelector("dl");
+            if (details && !["", "intro"].includes(this.el.dataset.show || ""))
+                body.scrollTop += details.getBoundingClientRect().top - body.getBoundingClientRect().top - 90;
+            next.style.opacity = "1";
+        }, 350));
+        this.box.append(next);
+        this.fit();
+    },
+    address() {
+        const show = this.el.dataset.show;
+        const now = this.frame?.contentWindow?.location.hash || "";
+        if (show == "intro") return "";
+        // Stays with an incident that is open already
+        if (show && !/^#\/\w+\/[^?]/.test(now)) return "#/cards/" + encodeURIComponent(show);
+        return now;
+    },
+    fit() {
+        // A phone is shown at its real size, a computer is made to fit
+        const phone = this.el.dataset.size == "phone";
+        const width = phone ? Math.min(SIZES.phone, this.box.clientWidth) : SIZES.desktop;
+        const scale = phone ? 1 : this.box.clientWidth / width;
+        for (const frame of this.box.querySelectorAll("iframe")) {
+            frame.style.width = width + "px";
+            frame.style.left = phone ? (this.box.clientWidth - width) / 2 + "px" : "0";
+            frame.style.height = this.box.clientHeight / scale + "px";
+            frame.style.transform = `scale(${scale})`;
+            frame.style.transformOrigin = "0 0";
+        }
+    }
+};
+
+// Browsers don't tell a page when a download starts, so the server sends back a cookie
+// with the token that was asked with
+export const SiteDownload = {
+    mounted() {
+        const button = this.el.querySelector("button");
+        const label = button.querySelector("[data-label]");
+        const status = this.el.querySelector("[data-status]");
+        const ready = label.textContent;
+
+        const finish = message => {
+            clearInterval(this.timer);
+            button.disabled = false;
+            label.textContent = ready;
+            status.textContent = message;
+        };
+
+        this.el.addEventListener("submit", event => {
+            // LiveView stops the whole page when a form is submitted, expecting to leave
+            // it. A download doesn't leave, so the form is sent without it noticing.
+            event.preventDefault();
+            const token = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, "0")).join("");
+            const started = Date.now();
+            this.el.elements.token.value = token;
+            status.textContent = "";
+            label.textContent = "Preparing…";
+            button.disabled = true;
+            this.el.submit();
+            this.timer = setInterval(() => {
+                if (document.cookie.split("; ").includes("publish_download=" + token)) {
+                    finish("Download started.");
+                    document.getElementById("publish-online").open = true;
+                } else if (Date.now() - started > 10 * 60 * 1000) {
+                    finish("This is taking a long time. Check your downloads, or try again.");
+                }
+            }, 300);
+        });
+    },
+    destroyed() {
+        clearInterval(this.timer);
+    }
+};

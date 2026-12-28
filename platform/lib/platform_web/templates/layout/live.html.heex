@@ -7,7 +7,7 @@
     live={true}
   />
 
-  <div class="flex-1 flex flex-col overflow-hidden has-[[data-sticky]]:overflow-clip z-0">
+  <div class="flex-1 flex flex-col overflow-hidden has-[[data-sticky]]:overflow-clip min-w-0 z-0">
     <div class={"mx-auto w-full " <> (if @full_width, do: "", else: "my-8")}>
       <div class={"mx-auto w-full " <> (if @full_width, do: "", else: "2xl:w-[1280px] min-h-[85vh]")}>
         <%= @inner_content %>
