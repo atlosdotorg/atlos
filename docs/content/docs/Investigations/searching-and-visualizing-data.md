@@ -3,7 +3,7 @@ title: Search and visualize data
 description: Atlos offers many options to slice and dice your data. 
 ---
 
-Atlos provides many options to slice and dice your data—you can view your catalog on a map, in cards, or in a table. It’s also easy to sort, search, and filter incidents. Navigate to the Incidents page to view your catalog. 
+Atlos provides many options to slice and dice your data—you can view your catalog on a map, in cards, in a table, or on a timeline. It’s also easy to sort, search, and filter incidents. Navigate to the Incidents page to view your catalog. 
 
 ![A project's Incidents page.](searchdata.png)
 <p style="text-align: center; margin: 0px; color: grey; font-size:12px;"><i>The table view for a project.
@@ -19,7 +19,7 @@ There are five ways to sort incidents on Atlos. The platform remembers your choi
 - **Description (Z-A)** puts the incidents into reverse alphabetical order, showing first the incident whose description starts with an Z.
 
 ## Data views
-There are three ways to view incidents on Atlos. 
+There are four ways to view incidents on Atlos. 
 
 ### Map view
 The map view shows search results on a global map. Note that the map view may be incomplete because it only shows geolocated incidents. 
@@ -38,6 +38,11 @@ Table view is Atlos’ spreadsheet-like visualization tool. Table view displays 
 
 #### Bulk editing
 In table view, click on the profile image next to any incident to open up the bulk selection tool. Then select as many incidents as you’d like to edit their statuses or tags in bulk. 
+
+### Timeline view
+Timeline view shows incidents in chronological order, grouped by day, next to a map of the day you're reading. As you scroll, the map follows along: the current day's incidents appear as numbered pins, and earlier incidents as small gray dots. Incidents without a time appear at the end of their day, and incidents without a date appear at the end of the timeline. (On small screens, the map is hidden.)
+
+The chart above the timeline shows how many incidents took place over time. Click a bar or drag across several to filter to those dates. This is the same filter as the **Date** filter, so changing one changes the other.
 
 ## Filtering data
 There are five filters available on Atlos. You can use multiple filters at the same time. 

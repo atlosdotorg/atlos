@@ -2437,6 +2437,32 @@ defmodule PlatformWeb.Components do
                         "x-on:change": "window.triggerSubmitEvent($event.target)"
                       ) %>
                     <% end %>
+
+                    <%= label do %>
+                      <div
+                        data-tooltip="Timeline view"
+                        class={"cursor-pointer transition-all px-2 py-[0.38rem] font-medium text-sm rounded-md " <> (if @display == "timeline", do: "bg-neutral-200 text-neutral-700", else: "text-neutral-700 hover:bg-neutral-100")}
+                      >
+                        <svg
+                          xmlns="http://www.w3.org/2000/svg"
+                          fill="none"
+                          viewBox="0 0 24 24"
+                          stroke-width="1.5"
+                          stroke="currentColor"
+                          class="w-6 h-6"
+                        >
+                          <path
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                            d="M3 12h18M7 12V6.5M12 12v5.5M17 12V6.5M7 6.5a1.25 1.25 0 100-2.5 1.25 1.25 0 000 2.5zM12 20a1.25 1.25 0 100-2.5A1.25 1.25 0 0012 20zM17 6.5A1.25 1.25 0 1017 4a1.25 1.25 0 000 2.5z"
+                          />
+                        </svg>
+                      </div>
+                      <%= radio_button(f, :display, "timeline",
+                        class: "fixed opacity-0 pointer-events-none",
+                        "x-on:change": "window.triggerSubmitEvent($event.target)"
+                      ) %>
+                    <% end %>
                   </nav>
                 </div>
               <% end %>

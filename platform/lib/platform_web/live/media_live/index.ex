@@ -3,6 +3,7 @@ defmodule PlatformWeb.MediaLive.Index do
   use PlatformWeb, :live_view
   alias Platform.Material
   alias Platform.Material.Attribute
+  alias Platform.Material.Timeline
 
   def mount(_params, _session, socket) do
     {:ok,
@@ -21,7 +22,7 @@ defmodule PlatformWeb.MediaLive.Index do
         socket.assigns.current_user.active_incidents_tab
       )
 
-    if not Enum.member?(["map", "cards", "table"], display) do
+    if not Enum.member?(["map", "cards", "table", "timeline"], display) do
       raise PlatformWeb.Errors.NotFound, "Display type not found"
     end
 
@@ -67,7 +68,8 @@ defmodule PlatformWeb.MediaLive.Index do
         socket,
         changeset,
         # Ideally we would put these params in search_media, but since this is map-specific logic, it'll only be called here (it's not possible to "load more" on the map)
-        search_keywords
+        search_keywords,
+        chronological: display == "timeline"
       )
 
     # Load the map data if in map view
@@ -84,6 +86,10 @@ defmodule PlatformWeb.MediaLive.Index do
       changeset
     )
     |> assign(:map_data, map_data)
+    |> assign(
+      :timeline,
+      if(display == "timeline", do: get_timeline(socket, changeset, search_keywords[:limit]))
+    )
     |> assign(:display, display)
     |> assign(:full_width, display == "table")
     |> assign(:query_params, params)
@@ -191,11 +197,12 @@ defmodule PlatformWeb.MediaLive.Index do
     |> stream_insert(:media_stream, new_media, dom_id: &"incident-#{&1.slug}")
   end
 
-  defp search_media(socket, c, pagination_opts) do
+  defp search_media(socket, c, pagination_opts, opts) do
     {query, pagination_options} =
       Material.MediaSearch.search_query(Material.Media, c, socket.assigns.current_user)
 
     query
+    |> then(&if(opts[:chronological], do: Timeline.order_chronologically(&1), else: &1))
     |> Material.MediaSearch.filter_viewable(socket.assigns.current_user)
     |> Material.query_media_paginated(
       Keyword.merge(Keyword.merge(pagination_options, pagination_opts),
@@ -211,6 +218,37 @@ defmodule PlatformWeb.MediaLive.Index do
     query
     |> Material.MediaSearch.filter_viewable(socket.assigns.current_user)
     |> Material.query_media_map_data(for_user: socket.assigns.current_user)
+  end
+
+  defp get_timeline(socket, c, page_size) do
+    user = socket.assigns.current_user
+    {query, _pagination_options} = Material.MediaSearch.search_query(Material.Media, c, user)
+
+    items =
+      query
+      |> Timeline.order_chronologically()
+      |> Material.MediaSearch.filter_viewable(user)
+      |> Material.query_media_map_data(for_user: user)
+
+    counts = Timeline.count_by_date(c, user)
+    {undated, dated} = Map.pop(counts, nil, 0)
+
+    %{
+      items: items,
+      numbers: Timeline.number_within_day(items),
+      counts: counts,
+      undated_count: undated,
+      # Undated incidents come last, so this is the page on which they start (without a date filter)
+      undated_page: div(dated |> Map.values() |> Enum.sum(), page_size) + 1,
+      date_min: Ecto.Changeset.get_change(c, :attr_date_min),
+      date_max: Ecto.Changeset.get_change(c, :attr_date_max),
+      chart:
+        Timeline.chart(
+          counts,
+          Ecto.Changeset.get_change(c, :attr_date_min),
+          Ecto.Changeset.get_change(c, :attr_date_max)
+        )
+    }
   end
 
   defp apply_bulk_action(socket, selection, action, during_message, result_message) do
@@ -389,6 +427,27 @@ defmodule PlatformWeb.MediaLive.Index do
     {:noreply,
      socket
      |> push_patch(to: Routes.live_path(socket, __MODULE__, merged_params), replace: true)}
+  end
+
+  def handle_event("filter_dates", %{"min" => min, "max" => max}, socket) do
+    # Sent by the timeline's chart. We write to the same parameters as the "Date" filter in the
+    # search form, and leave everything else about the search as it is.
+    if Enum.all?([min, max], &(&1 == "" or match?({:ok, _}, Date.from_iso8601(&1)))) do
+      params =
+        socket.assigns.query_params
+        |> Map.drop(["page", "attr_date_min", "attr_date_max"])
+        |> Map.merge(
+          for {key, value} <- [{"attr_date_min", min}, {"attr_date_max", max}],
+              value != "",
+              into: %{},
+              do: {key, value}
+        )
+
+      {:noreply,
+       socket |> push_patch(to: Routes.live_path(socket, __MODULE__, params), replace: true)}
+    else
+      {:noreply, socket}
+    end
   end
 
   def handle_event(

@@ -254,7 +254,7 @@
     <div x-show="!hasAnySelected()" x-transition:enter>
       <.search_form
         changeset={@changeset}
-        exclude={if @display == "map", do: [:sort], else: []}
+        exclude={if @display in ["map", "timeline"], do: [:sort], else: []}
         query_params={@query_params}
         socket={@socket}
         current_user={@current_user}
@@ -280,7 +280,7 @@
     </div>
   </div>
   <section>
-    <%= if (not Enum.empty?(@media)) or @display == "map" do %>
+    <%= if (not Enum.empty?(@media)) or @display in ["map", "timeline"] do %>
       <%= case @display do %>
         <% "map" -> %>
           <% map_data_only_geolocated =
@@ -322,6 +322,34 @@
             <% end %>
           </div>
           <.map_events map_data={map_data_only_geolocated} />
+        <% "timeline" -> %>
+          <PlatformWeb.MediaLive.TimelineComponents.timeline
+            timeline={@timeline}
+            media={@media}
+            current_user={@current_user}
+            page={@page}
+            undated_link={
+              Routes.live_path(
+                @socket,
+                PlatformWeb.MediaLive.Index,
+                @query_params
+                |> Map.drop(["attr_date_min", "attr_date_max"])
+                |> Map.put("page", @timeline.undated_page)
+              )
+            }
+          >
+            <:pagination>
+              <.pagination_controls
+                next_link={next_link}
+                prev_link={prev_link}
+                base_link={base_link}
+                pagination_metadata={@results.metadata}
+                pagination_index={@page}
+                currently_displayed_results={length(@media)}
+                id="pagination-timeline"
+              />
+            </:pagination>
+          </PlatformWeb.MediaLive.TimelineComponents.timeline>
         <% "cards" -> %>
           <div class="top-scroll-anchor"></div>
           <div class="grid gap-4 grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 search-highlighting">
