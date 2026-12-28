@@ -420,7 +420,15 @@ defmodule PlatformWeb.MediaLive.Index do
   end
 
   def handle_event("request_export", _params, socket) do
-    {:noreply, request_export(socket, :csv, socket.assigns.query_params)}
+    {:noreply, request_export_with_dialog(socket, :csv, socket.assigns.query_params)}
+  end
+
+  def handle_event("retry_export", _params, socket) do
+    {:noreply, retry_export(socket)}
+  end
+
+  def handle_event("close_modal", _params, socket) do
+    {:noreply, close_export_dialog(socket)}
   end
 
   def handle_info({:export_updated, export}, socket) do
