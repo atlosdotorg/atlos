@@ -668,7 +668,13 @@ const start = () => {
     let width = innerWidth;
     window.addEventListener("resize", () => { if (innerWidth != width) { width = innerWidth; renderFilters(); if (state.view == "map" && phone.matches) el.stripList.set(results); } });
     new ResizeObserver(() => openMenu || renderFilters()).observe(el.bar);
-    document.addEventListener("pointerdown", e => { if (openMenu && !e.target.closest(".filters")) { openMenu = null; renderFilters(); } });
+    // Clicking away from a menu only closes it, and doesn't also open what is underneath
+    let closing = false;
+    document.addEventListener("pointerdown", e => {
+        closing = Boolean(openMenu) && !e.target.closest(".filters, .search, .switch");
+        if (openMenu && !e.target.closest(".filters")) { openMenu = null; renderFilters(); }
+    }, true);
+    document.addEventListener("click", e => { if (closing) { e.preventDefault(); e.stopPropagation(); closing = false; } }, true);
     document.addEventListener("keydown", e => {
         if (document.querySelector("dialog[open]") || e.metaKey || e.ctrlKey || e.altKey) return;
         if (e.key == "Escape") {

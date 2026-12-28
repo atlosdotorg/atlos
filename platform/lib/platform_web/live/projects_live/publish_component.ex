@@ -433,7 +433,8 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
         </.form>
       </div>
 
-      <aside class="w-full lg:w-80 flex-none lg:sticky lg:top-6">
+      <%!-- `data-sticky` lets this stay in view; see the app's layout --%>
+      <aside data-sticky class="w-full lg:w-80 flex-none lg:sticky lg:top-6">
         <.card class="border">
           <p class="sec-head">Your site</p>
           <p class="text-3xl font-medium mt-2" id="publish-count">
