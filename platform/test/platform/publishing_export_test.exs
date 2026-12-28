@@ -374,14 +374,14 @@ defmodule Platform.PublishingExportTest do
       personal =
         incident(project, %{attr_sensitive: ["Personal Information Visible"]}, [])
 
-      {:ok, view, html} = live(conn, "/projects/#{project.id}/publish")
-      assert html =~ "Choose whether to publish files"
+      {:ok, view, _} = live(conn, "/projects/#{project.id}/publish")
+      assert has_element?(view, "#publish-checks a[href='#publish-media']")
       assert has_element?(view, "#publish-count", "1 incident")
       refute has_element?(view, "a", "Preview")
 
       form = &(view |> form("#publish-form", settings: &1) |> render_change())
 
-      html = form.(%{source_media: "links", statuses: ["", "Completed"]})
+      html = form.(%{source_media: "links"})
       assert html =~ "Ready."
       assert has_element?(view, "a", "Preview")
       assert %{source_media: :links} = Repo.get!(Project, project.id).publishing_settings
@@ -394,15 +394,40 @@ defmodule Platform.PublishingExportTest do
                [personal.id]
 
       # Unticking everything means nothing, not the defaults
+      refute has_element?(view, "#publish-incidents input[value='Cancelled']")
+      form.(%{incident_scope: "by_status"})
       form.(%{statuses: [""]})
       assert has_element?(view, "#publish-checks", "No incidents match")
       assert Repo.get!(Project, project.id).publishing_settings.statuses == []
+
+      # Going back to completed incidents forgets the statuses
+      form.(%{incident_scope: "completed"})
+      refute has_element?(view, "#publish-incidents input[value='Cancelled']")
+      assert has_element?(view, "#publish-count", "2 incidents")
 
       form.(%{incident_scope: "selected"})
       view |> element("#publish-form input[phx-value-id='#{media.id}']") |> render_click()
       assert has_element?(view, "#publish-count", "1 incident")
 
+      # Extras are added and removed, and each says so by being open
+      saved = fn -> Repo.get!(Project, project.id).publishing_settings end
+      extra = &(view |> element("#publish-extra-#{&1} button") |> render_click())
+
+      extra.("intro")
+      assert saved.().intro_enabled
+      form.(%{intro_headline: "The storm"})
+      extra.("intro")
+      assert %{intro_enabled: false, intro_headline: "The storm"} = saved.()
+
+      extra.("corrections")
+      form.(%{corrections_contact: "desk@example.org"})
+      assert saved.().corrections_contact == "desk@example.org"
+      extra.("corrections")
+      refute saved.().corrections_contact == "desk@example.org"
+      refute has_element?(view, "[name='settings[corrections_contact]']")
+
       # A bad address isn't saved, and stops the download
+      extra.("map")
       assert form.(%{map_provider: "custom"}) =~ "Add the address of your map style"
       assert has_element?(view, "#publish-checks", "Fix the problem")
       refute has_element?(view, "a", "Preview")

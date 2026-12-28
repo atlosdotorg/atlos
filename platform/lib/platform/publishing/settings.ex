@@ -77,6 +77,9 @@ defmodule Platform.Publishing.Settings do
     attrs |> changeset() |> validate_required([:source_media]) |> apply_action(:insert)
   end
 
+  # An empty one takes the link away again
+  defp validate_contact(_field, ""), do: []
+
   defp validate_contact(field, contact) do
     if web_address?(contact) or contact =~ ~r/\A[^\s@<>"?&]+@[^\s@<>"?&]+\.[^\s@<>"?&]+\z/ do
       []
