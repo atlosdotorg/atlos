@@ -416,7 +416,7 @@ defmodule PlatformWeb.MediaLiveTest do
       |> get(incidents_path(project, %{}))
       |> html_response(200)
       |> Floki.parse_document!()
-      |> Floki.find("#custom_filters_#{project.id}")
+      |> Floki.find("#custom_filters_#{project.id}, [id^=project_attribute_filter_picker]")
 
     expressions =
       for attribute <- ["x-show", "x-on:click", "x-bind:disabled"],
@@ -427,6 +427,33 @@ defmodule PlatformWeb.MediaLiveTest do
     refute expressions == []
     for expression <- expressions, do: assert(expression =~ ~s|"'+alert(1)+'"|)
     for expression <- expressions, do: refute(expression =~ "''+alert")
+  end
+
+  test "all custom attribute filters can be cleared", %{
+    conn: conn,
+    project: project,
+    kind: kind,
+    notes: notes
+  } do
+    row = "#custom_filters_#{project.id}"
+    {:ok, view, _html} = live(conn, incidents_path(project, %{}, %{"query" => "incident"}))
+    assert has_element?(view, row <> "[style='display: none']")
+
+    # There is nothing to clear, so this doesn't change the URL (or its patch would be next)
+    view |> element(row <> " button", "Clear all") |> render_click()
+
+    filters = %{kind => %{"values" => ["Alpha"]}, notes => %{"text" => "river"}}
+    render_patch(view, incidents_path(project, filters, %{"query" => "incident"}))
+    assert patched_params(view)["project_attributes"] == filters
+    assert results(view) == ["first incident"]
+    refute has_element?(view, row <> "[style='display: none']")
+
+    view |> element(row <> " button", "Clear all") |> render_click()
+    params = patched_params(view)
+    refute Map.has_key?(params, "project_attributes")
+    assert params["query"] == "incident"
+    assert results(view) == ["first incident", "second incident"]
+    assert has_element?(view, row <> "[style='display: none']")
   end
 
   test "removed filters are not remembered", %{

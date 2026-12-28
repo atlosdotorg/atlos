@@ -186,17 +186,21 @@ window.topbar = topbar;
 window.Alpine = Alpine
 
 // State for the search form's filter menus. The component's root is the menu's container,
-// and `$refs.menu` is the menu, which is aligned to the container's right edge.
-window.filterMenu = () => ({
+// and `$refs.menu` is the menu, which is aligned to the container's left or right edge.
+window.filterMenu = (align = "right") => ({
     open: false,
-    // How far to move the menu to the right, so that it isn't cut off on small screens
+    // How far to move the menu to the right (or left, if negative) to keep it on the screen
     shift: 0,
     q: "",
     place() {
         const update = () => {
             // The menu may be gone by the time this runs
             if (this.open && this.$refs.menu) {
-                this.shift = Math.max(0, 8 - (this.$root.getBoundingClientRect().right - this.$refs.menu.offsetWidth));
+                const container = this.$root.getBoundingClientRect();
+                const width = this.$refs.menu.offsetWidth;
+                this.shift = align === "left"
+                    ? Math.min(0, document.documentElement.clientWidth - 8 - width - container.left)
+                    : Math.max(0, 8 - (container.right - width));
             }
         };
         this.$nextTick(update);

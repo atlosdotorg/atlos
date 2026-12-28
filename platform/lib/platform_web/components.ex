@@ -1501,7 +1501,7 @@ defmodule PlatformWeb.Components do
       class="relative text-left overflow-visible"
       x-data="filterMenu()"
       x-on:click.away="open = false"
-      x-on:keydown.escape="close()"
+      x-on:keydown.escape.window="close()"
       x-on:phx:update.window="place()"
       x-on:resize.window="place()"
       id={"project_attribute_filter_picker_#{@project.id}"}
@@ -1601,9 +1601,9 @@ defmodule PlatformWeb.Components do
     ~H"""
     <article
       class="relative text-left overflow-visible"
-      x-data="filterMenu()"
+      x-data="filterMenu('left')"
       x-on:click.away="open = false"
-      x-on:keydown.escape="close()"
+      x-on:keydown.escape.window="close()"
       x-on:phx:update.window="place()"
       x-on:resize.window="place()"
       x-show={"#{@is_active} || added.includes(#{Jason.encode!(@attr.name)})"}
@@ -1656,9 +1656,9 @@ defmodule PlatformWeb.Components do
         </button>
       </div>
       <div
-        class="absolute right-0 z-[10000] overflow-visible mt-2 w-96 max-w-[calc(100vw-1rem)] origin-top-right rounded-lg bg-white shadow-lg ring-1 ring-black ring-opacity-5 focus:outline-none"
+        class="absolute left-0 z-[10000] overflow-visible mt-2 w-96 max-w-[calc(100vw-1rem)] origin-top-left rounded-lg bg-white shadow-lg ring-1 ring-black ring-opacity-5 focus:outline-none"
         x-ref="menu"
-        x-bind:style="`right: ${-shift}px`"
+        x-bind:style="`left: ${shift}px`"
         role="menu"
         x-transition
         aria-orientation="vertical"
@@ -1755,7 +1755,7 @@ defmodule PlatformWeb.Components do
       class="relative text-left overflow-visible"
       x-data="filterMenu()"
       x-on:click.away="open = false"
-      x-on:keydown.escape="close()"
+      x-on:keydown.escape.window="close()"
       x-on:phx:update.window="place()"
       x-on:resize.window="place()"
       id={@id}
@@ -2826,13 +2826,20 @@ defmodule PlatformWeb.Components do
                 </div>
               </div>
             </div>
-            <div class={"flex bg-white border rounded sm:border-none sm:rounded-none sm:bg-transparent p-4 sm:p-0 justify-between gap-4 items-center w-full flex-col-reverse sm:flex-row " <> if Enum.member?(@exclude, :pagination) and Enum.member?(@exclude, :filters), do: "hidden", else: ""}>
-              <div class={"sm:shrink-0 whitespace-nowrap " <> if Enum.member?(@exclude, :pagination), do: "hidden", else: ""}>
+            <% custom_filters =
+              if assigns[:active_project], do: project_filter_attributes(@active_project), else: [] %>
+            <% active_filters = Material.MediaSearch.project_attribute_filters(@changeset) %>
+            <!-- `added` has the IDs of the custom attribute filters that were added from the menu -->
+            <div
+              class={"flex bg-white border rounded sm:border-none sm:rounded-none sm:bg-transparent p-4 sm:p-0 justify-between gap-x-4 gap-y-4 sm:gap-y-2 items-center w-full flex-col sm:flex-row sm:flex-wrap " <> if Enum.member?(@exclude, :pagination) and Enum.member?(@exclude, :filters), do: "hidden", else: ""}
+              x-data="{added: []}"
+            >
+              <div class={"order-last sm:order-none sm:shrink-0 whitespace-nowrap " <> if Enum.member?(@exclude, :pagination), do: "hidden", else: ""}>
                 <%= if assigns[:pagination] do %>
                   <%= render_slot(@pagination) %>
                 <% end %>
               </div>
-              <div class={"min-w-0 " <> if Enum.member?(@exclude, :filters), do: "hidden", else: ""}>
+              <div class={"min-w-0 sm:flex-1 " <> if Enum.member?(@exclude, :filters), do: "hidden", else: ""}>
                 <div class="relative flex flex-wrap items-center sm:justify-end h-full gap-2">
                   <.attr_filter
                     id="status_filter"
@@ -2868,32 +2875,12 @@ defmodule PlatformWeb.Components do
                     inputs_version={@inputs_version}
                     attr={Attribute.get_attribute(:sensitive)}
                   />
-                  <%= if not is_nil(assigns[:active_project]) do %>
-                    <% custom_filters = project_filter_attributes(@active_project) %>
-                    <% active_filters = Material.MediaSearch.project_attribute_filters(@changeset) %>
-                    <div
-                      :if={custom_filters != []}
-                      id={"custom_filters_#{@active_project.id}"}
-                      class="contents"
-                      x-data="{added: []}"
-                    >
-                      <%= for {attr, label} <- custom_filters do %>
-                        <.attr_filter
-                          id={"project_attr_filter_#{attr.name}"}
-                          form={f}
-                          attr={attr}
-                          label={label}
-                          active_filters={active_filters}
-                          inputs_version={@inputs_version}
-                        />
-                      <% end %>
-                      <.project_attribute_filter_picker
-                        project={@active_project}
-                        attributes={custom_filters}
-                        active_filters={active_filters}
-                      />
-                    </div>
-                  <% end %>
+                  <.project_attribute_filter_picker
+                    :if={custom_filters != []}
+                    project={@active_project}
+                    attributes={custom_filters}
+                    active_filters={active_filters}
+                  />
                   <div
                     class="relative text-left overflow-visible"
                     data-tooltip="Filter to my assignments"
@@ -2940,6 +2927,37 @@ defmodule PlatformWeb.Components do
                     <% end %>
                   </div>
                 </div>
+              </div>
+              <!-- Custom attribute filters get their own row, so that adding them doesn't move the rest -->
+              <div
+                :if={custom_filters != [] and not Enum.member?(@exclude, :filters)}
+                id={"custom_filters_#{@active_project.id}"}
+                class="flex items-start gap-4 w-full"
+                x-show={"#{active_filters != %{}} || added.some(id => document.getElementById('project_attr_filter_' + id))"}
+                style={if active_filters == %{}, do: "display: none"}
+              >
+                <div class="flex flex-wrap items-center gap-2 min-w-0 grow">
+                  <%= for {attr, label} <- custom_filters do %>
+                    <.attr_filter
+                      id={"project_attr_filter_#{attr.name}"}
+                      form={f}
+                      attr={attr}
+                      label={label}
+                      active_filters={active_filters}
+                      inputs_version={@inputs_version}
+                    />
+                  <% end %>
+                </div>
+                <button
+                  type="button"
+                  class="h-8 shrink-0 text-sm text-gray-600 hover:text-gray-900"
+                  phx-click="clear_project_attribute_filters"
+                  phx-page-loading
+                  x-on:click="added = []; window.clearInputs($el.parentElement)"
+                  data-tooltip="Remove all custom attribute filters"
+                >
+                  Clear all
+                </button>
               </div>
             </div>
           </section>
