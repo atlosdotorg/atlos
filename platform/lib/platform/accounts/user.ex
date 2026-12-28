@@ -41,6 +41,9 @@ defmodule Platform.Accounts.User do
     field(:password, :string, virtual: true, redact: true)
     field(:hashed_password, :string, redact: true)
     field(:confirmed_at, :naive_datetime)
+    # When they last used the platform while signed in, to within the hour; see
+    # Accounts.touch_last_seen/1. Only shown to admins.
+    field(:last_seen_at, :naive_datetime)
 
     # Billing
     field(:billing_customer_id, :string)

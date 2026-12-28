@@ -1,394 +1,374 @@
 defmodule Platform.StatisticsTest do
-  # Not async: Statistics memoizes some queries in a globally shared cache,
-  # which we invalidate in setup.
+  # Not async: some statistics are memoized in a cache shared by all tests
   use Platform.DataCase, async: false
 
-  alias Platform.Accounts.User
-  alias Platform.Repo
-  alias Platform.Statistics
-  alias Platform.Updates
-  alias Platform.Updates.Update
-
   import Platform.AccountsFixtures
+  import Platform.APIFixtures
   import Platform.MaterialFixtures
   import Platform.ProjectsFixtures
+
+  alias Platform.Accounts
+  alias Platform.Accounts.User
+  alias Platform.Projects
+  alias Platform.Statistics
+  alias Platform.Statistics.Query
+  alias Platform.Updates
+  alias Platform.Updates.Update
 
   setup do
     Memoize.invalidate()
     :ok
   end
 
-  defp days_ago(days) do
-    NaiveDateTime.utc_now()
-    |> NaiveDateTime.add(-days * 86_400)
-    |> NaiveDateTime.truncate(:second)
+  defp query(fields \\ []) do
+    today = Date.utc_today()
+    struct!(%Query{from: Date.add(today, -13), to: today}, fields)
   end
 
-  defp comment!(media, user, opts \\ []) do
+  defp backdate!(record, days_ago) do
+    time =
+      NaiveDateTime.utc_now()
+      |> NaiveDateTime.add(-days_ago, :day)
+      |> NaiveDateTime.truncate(:second)
+
+    {1, _} =
+      record.__struct__
+      |> where([r], r.id == ^record.id)
+      |> Repo.update_all(set: [inserted_at: time])
+
+    record
+  end
+
+  defp comment!(media, author, days_ago \\ 0) do
     {:ok, update} =
-      Updates.change_from_comment(media, user, %{"explanation" => "A comment."})
+      Updates.change_from_comment(media, author, %{"explanation" => "A comment."})
       |> Updates.create_update_from_changeset()
 
-    case Keyword.get(opts, :at) do
-      nil ->
-        update
+    backdate!(update, days_ago)
+  end
 
-      timestamp ->
-        {1, _} =
-          Repo.update_all(from(u in Update, where: u.id == ^update.id),
-            set: [inserted_at: timestamp]
-          )
+  # Updates of other types have many requirements that don't matter for counting
+  defp activity!(media, author, type, days_ago \\ 0) do
+    update = comment!(media, author, days_ago)
+    {1, _} = Repo.update_all(where(Update, id: ^update.id), set: [type: type])
+    update
+  end
 
-        %{update | inserted_at: timestamp}
+  defp project_with_media(owner, members \\ []) do
+    project = project_fixture(%{}, owner: owner)
+
+    for {user, role} <- members do
+      {:ok, _} =
+        Projects.create_project_membership(%{
+          project_id: project.id,
+          username: user.username,
+          role: role
+        })
+    end
+
+    {project, media_fixture(%{project_id: project.id})}
+  end
+
+  defp by_key(rows), do: Map.new(rows, &{&1.key, &1})
+
+  describe "Query.window/2" do
+    test "a period running through today is compared up to the same time of day" do
+      window =
+        Query.window(%Query{from: ~D[2026-03-04], to: ~D[2026-03-10]}, ~N[2026-03-10 09:30:00.5])
+
+      assert window.start == ~N[2026-03-04 00:00:00]
+      assert window.stop == ~N[2026-03-10 09:30:01]
+      assert window.prior_start == ~N[2026-02-25 00:00:00]
+      assert window.prior_stop == ~N[2026-03-03 09:30:01]
+      assert {window.buckets, window.bucket_days} == {7, 1}
+    end
+
+    test "a period in the past covers its last day entirely" do
+      window =
+        Query.window(%Query{from: ~D[2026-01-01], to: ~D[2026-03-25]}, ~N[2026-06-01 09:30:00])
+
+      assert window.stop == ~N[2026-03-26 00:00:00]
+      assert {window.buckets, window.bucket_days} == {12, 7}
     end
   end
 
-  defp backdate_user!(user, timestamp) do
-    {1, _} =
-      Repo.update_all(from(u in User, where: u.id == ^user.id), set: [inserted_at: timestamp])
-
-    %{user | inserted_at: timestamp}
-  end
-
-  describe "overview_statistics/1" do
-    test "counts distinct users, incidents, and projects within the window" do
-      user_one = user_fixture()
-      user_two = user_fixture()
-      media_one = media_fixture(%{project_id: project_fixture(%{}, owner: user_one).id})
-      media_two = media_fixture(%{project_id: project_fixture(%{}, owner: user_two).id})
-
-      comment!(media_one, user_one)
-      comment!(media_one, user_one)
-      comment!(media_two, user_two)
-      # Outside the window; should not be counted
-      comment!(media_two, user_two, at: days_ago(100))
-
-      stats = Statistics.overview_statistics(days: 14)
-
-      assert stats.total_updates == 3
-      assert stats.active_users == 2
-      assert stats.active_incidents == 2
-      assert stats.active_projects == 2
-    end
-
-    test "supports an explicit window end for prior-period comparisons" do
-      user = user_fixture()
-      media = media_fixture(%{project_id: project_fixture(%{}, owner: user).id})
-
-      comment!(media, user)
-      comment!(media, user, at: days_ago(20))
-
-      stats = Statistics.overview_statistics(days: 14, ending: days_ago(14))
-
-      assert stats.total_updates == 1
-      assert stats.active_users == 1
-    end
-  end
-
-  describe "new_user_statistics/1" do
-    test "counts sign-ups in the current and prior windows" do
-      _current = user_fixture()
-      _prior = user_fixture() |> backdate_user!(days_ago(20))
-      _older = user_fixture() |> backdate_user!(days_ago(100))
-
-      stats = Statistics.new_user_statistics(days: 14)
-
-      assert stats.current == 1
-      assert stats.prior == 1
-    end
-  end
-
-  describe "new_users_over_time/1" do
-    test "buckets sign-ups by day" do
-      _one = user_fixture()
-      _two = user_fixture()
-      _outside = user_fixture() |> backdate_user!(days_ago(100))
-
-      assert [%{count: 2}] = Statistics.new_users_over_time(days: 14, bucket: :day)
-    end
-  end
-
-  describe "active_projects/1" do
-    test "returns only projects with activity in the window" do
-      user = user_fixture()
-      active_project = project_fixture(%{}, owner: user)
-      quiet_project = project_fixture(%{}, owner: user)
-      active_media = media_fixture(%{project_id: active_project.id})
-      quiet_media = media_fixture(%{project_id: quiet_project.id})
-
-      comment!(active_media, user)
-      comment!(quiet_media, user, at: days_ago(100))
-
-      assert Statistics.active_projects(days: 14) |> Enum.map(& &1.id) == [active_project.id]
-    end
-  end
-
-  describe "activity_over_time/1" do
-    test "buckets update counts by day and type" do
-      user = user_fixture()
-      media = media_fixture(%{project_id: project_fixture(%{}, owner: user).id})
-
-      comment!(media, user)
-      comment!(media, user)
-      comment!(media, user, at: days_ago(3))
-
-      buckets = Statistics.activity_over_time(days: 14, bucket: :day)
-
-      assert [
-               %{type: :comment, api: false, count: 1},
-               %{type: :comment, api: false, count: 2}
-             ] = buckets
-    end
-  end
-
-  describe "user_rollups/1" do
-    test "computes current, prior, and lifetime counts and last activity" do
-      user = user_fixture()
-      media = media_fixture(%{project_id: project_fixture(%{}, owner: user).id})
-
-      comment!(media, user)
-      comment!(media, user, at: days_ago(40))
-      comment!(media, user, at: days_ago(200))
-
-      rollup =
-        Statistics.user_rollups(days: 30)
-        |> Enum.find(&(&1.user.id == user.id))
-
-      assert rollup.current == 1
-      assert rollup.prior == 1
-      assert rollup.lifetime == 3
-      assert NaiveDateTime.diff(NaiveDateTime.utc_now(), rollup.last_active_at) < 60
-    end
-
-    test "includes users with no activity" do
-      user = user_fixture()
-
-      rollup =
-        Statistics.user_rollups()
-        |> Enum.find(&(&1.user.id == user.id))
-
-      assert rollup.current == 0
-      assert rollup.lifetime == 0
-      assert is_nil(rollup.last_active_at)
-    end
-  end
-
-  describe "attention_segments/1" do
-    test "surfaces recent joiners who never got started" do
-      stuck = user_fixture() |> backdate_user!(days_ago(10))
-      # Too new to be considered stuck
-      _fresh = user_fixture()
-
-      segments = Statistics.attention_segments()
-
-      assert Enum.map(segments.never_started, & &1.user.id) == [stuck.id]
-    end
-
-    test "surfaces contributors who have gone quiet" do
-      user = user_fixture() |> backdate_user!(days_ago(120))
-      media = media_fixture(%{project_id: project_fixture(%{}, owner: user).id})
-      for _ <- 1..12, do: comment!(media, user, at: days_ago(70))
-
-      segments = Statistics.attention_segments(days: 30)
-
-      assert Enum.map(segments.gone_quiet, & &1.user.id) == [user.id]
-      # All their activity predates the prior window, so they are not winding down
-      assert segments.winding_down == []
-    end
-
-    test "surfaces contributors who are winding down" do
-      user = user_fixture() |> backdate_user!(days_ago(120))
-      media = media_fixture(%{project_id: project_fixture(%{}, owner: user).id})
-      for _ <- 1..12, do: comment!(media, user, at: days_ago(40))
-      comment!(media, user)
-
-      segments = Statistics.attention_segments(days: 30)
-
-      assert Enum.map(segments.winding_down, & &1.user.id) == [user.id]
-      # They were active moments ago, so they have not gone quiet
-      assert segments.gone_quiet == []
-    end
-
-    test "excludes suspended users" do
-      user = user_fixture() |> backdate_user!(days_ago(120))
-      media = media_fixture(%{project_id: project_fixture(%{}, owner: user).id})
-      for _ <- 1..12, do: comment!(media, user, at: days_ago(70))
-
-      {:ok, _} = Platform.Accounts.update_user_admin(user, %{restrictions: [:suspended]})
-
-      segments = Statistics.attention_segments(days: 30)
-
-      assert segments.gone_quiet == []
-    end
-  end
-
-  describe "project_rollups/1" do
-    test "computes totals, contributor counts, and load concentration" do
-      owner = user_fixture()
-      editor = user_fixture()
-      project = project_fixture(%{}, owner: owner)
-      media = media_fixture(%{project_id: project.id}, for_user: editor)
-
-      for _ <- 1..3, do: comment!(media, owner)
-      comment!(media, editor)
-
-      [rollup] = Statistics.project_rollups(days: 14)
-
-      assert rollup.project.id == project.id
-      assert rollup.total_updates == 4
-      assert rollup.contributor_count == 2
-      assert rollup.top_contributor_share == 0.75
-    end
-  end
-
-  describe "activity_over_time/1 filters" do
-    test "supports project and user filters" do
+  describe "summary/1" do
+    test "counts each metric for the period and the one before" do
       user = user_fixture()
       other = user_fixture()
-      project = project_fixture(%{}, owner: user)
-      other_project = project_fixture(%{}, owner: other)
-      media = media_fixture(%{project_id: project.id})
-      other_media = media_fixture(%{project_id: other_project.id})
+      {_, media} = project_with_media(user, [{other, :editor}])
 
       comment!(media, user)
-      comment!(other_media, other)
+      comment!(media, user, 3)
+      activity!(media, other, :upload_version)
+      activity!(media, user, :create, 13)
+      activity!(media, user, :update_attribute, 20)
+      comment!(media, user, 40)
 
-      assert [%{count: 1}] =
-               Statistics.activity_over_time(days: 14, bucket: :day, project_id: project.id)
+      summary = Statistics.summary(query())
 
-      assert [%{count: 1}] =
-               Statistics.activity_over_time(days: 14, bucket: :day, user_id: user.id)
+      assert %{current: 4, prior: 1} = summary.contributions
+      assert %{current: 2, prior: 0} = summary.comments
+      assert %{current: 1, prior: 0} = summary.uploads
+      assert %{current: 1, prior: 0} = summary.incidents
+      assert %{current: 0, prior: 1} = summary.edits
+      assert %{current: 2, prior: 1} = summary.active
+      refute Map.has_key?(summary, :signups)
+    end
+
+    test "places activity in the right buckets" do
+      user = user_fixture()
+      {_, media} = project_with_media(user)
+
+      comment!(media, user)
+      comment!(media, user)
+      comment!(media, user, 13)
+      comment!(media, user, 14)
+
+      %{contributions: contributions, active: active} = Statistics.summary(query())
+
+      assert contributions.buckets == [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2]
+      assert contributions.prior_buckets == [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]
+      # Active on two days, but still one person
+      assert Enum.sum(active.buckets) == 2
+      assert active.current == 1
+    end
+
+    test "never counts the bot" do
+      user = user_fixture()
+      {_, media} = project_with_media(user)
+
+      comment!(media, user)
+      {:ok, _} = Updates.post_bot_comment(media, "Beep.")
+
+      summary = Statistics.summary(query(metric: :signups))
+      assert summary.contributions.current == 1
+      assert summary.active.current == 1
+      assert summary.signups.current == Repo.aggregate(User, :count) - 1
+
+      for split <- [:person, :role, :month, :source, :project, :activity] do
+        assert [%{current: 1}] = Statistics.breakdown(query(split: split))
+      end
+    end
+
+    test "counts API activity as contributions unless excluded, and never as a person" do
+      user = user_fixture()
+      {project, media} = project_with_media(user)
+      token = api_token_fixture(%{project_id: project.id, permissions: [:read, :comment, :edit]})
+
+      comment!(media, user)
+      comment!(media, token)
+
+      assert %{contributions: %{current: 2}, active: %{current: 1}} = Statistics.summary(query())
+
+      assert %{contributions: %{current: 1}, active: %{current: 1}} =
+               Statistics.summary(query(include_api: false))
+    end
+
+    test "counts sign-ups, narrowed by membership" do
+      member = user_fixture()
+      _outsider = user_fixture()
+      earlier = user_fixture() |> backdate!(20)
+      {project, _} = project_with_media(member, [{earlier, :viewer}])
+
+      assert %{signups: %{current: 2, prior: 1}} = Statistics.summary(query(metric: :signups))
+
+      signups = fn filters ->
+        %{signups: signups} = Statistics.summary(query(metric: :signups, filters: filters))
+        {signups.current, signups.prior}
+      end
+
+      assert signups.(%{project: [project.id]}) == {1, 1}
+      assert signups.(%{project: [project.id], role: [:viewer]}) == {0, 1}
+      assert signups.(%{source: [:api]}) == {0, 0}
     end
   end
 
-  describe "user_project_rollups/2" do
-    test "returns per-project counts for one user's memberships" do
+  describe "breakdown/1" do
+    test "adds up to the summary for every split" do
       user = user_fixture()
-      project = project_fixture(%{}, owner: user)
-      other_project = project_fixture(%{}, owner: user)
-      media = media_fixture(%{project_id: project.id})
-      _quiet_media = media_fixture(%{project_id: other_project.id})
+      other = user_fixture() |> backdate!(100)
+      {project, media} = project_with_media(user, [{other, :editor}])
+      {_, other_media} = project_with_media(other)
+      token = api_token_fixture(%{project_id: project.id, permissions: [:read, :comment, :edit]})
 
       comment!(media, user)
-      comment!(media, user)
+      comment!(media, other, 5)
+      comment!(other_media, other, 20)
+      comment!(media, token, 2)
+      activity!(other_media, other, :delete)
+      activity!(media, user, :upload_version, 15)
 
-      rollups = Statistics.user_project_rollups(user.id, days: 14)
+      for metric <- [:contributions, :comments, :uploads],
+          split <- [:activity, :project, :person, :role, :month, :source] do
+        query = query(metric: metric, split: split)
+        total = Statistics.summary(query)[metric]
+        rows = Statistics.breakdown(query)
 
-      assert length(rollups) == 2
-      active = Enum.find(rollups, &(&1.project.id == project.id))
-      quiet = Enum.find(rollups, &(&1.project.id == other_project.id))
-
-      assert active.current == 2
-      assert active.lifetime == 2
-      assert active.membership.role == :owner
-      assert quiet.current == 0
-      assert is_nil(quiet.last_active_at)
+        assert rows |> Enum.map(& &1.current) |> Enum.sum() == total.current
+        assert rows |> Enum.map(& &1.prior) |> Enum.sum() == total.prior
+        assert rows |> Enum.map(& &1.buckets) |> Enum.zip_with(&Enum.sum/1) == total.buckets
+      end
     end
-  end
 
-  describe "last_session_at/1" do
-    test "returns the most recent session, or nil without one" do
-      user = user_fixture()
-      assert is_nil(Statistics.last_session_at(user.id))
+    test "identifies rows by what they were split by" do
+      owner = user_fixture()
+      editor = user_fixture() |> backdate!(400)
+      {project, media} = project_with_media(owner, [{editor, :editor}])
+      token = api_token_fixture(%{project_id: project.id, permissions: [:read, :comment, :edit]})
 
-      _token = Platform.Accounts.generate_user_session_token(user)
-      assert NaiveDateTime.diff(NaiveDateTime.utc_now(), Statistics.last_session_at(user.id)) < 60
+      comment!(media, owner)
+      comment!(media, editor)
+      activity!(media, editor, :change_project)
+      comment!(media, token)
+
+      keys = fn split ->
+        query(split: split) |> Statistics.breakdown() |> Map.new(&{&1.key, &1.current})
+      end
+
+      month = Calendar.strftime(Date.add(Date.utc_today(), -400), "%Y-%m")
+
+      assert keys.(:activity) == %{comments: 3, other: 1}
+      assert keys.(:project) == %{project.id => 4}
+      assert keys.(:person) == %{owner.id => 1, editor.id => 2, :api => 1}
+      assert keys.(:role) == %{owner: 1, editor: 2, api: 1}
+      assert %{^month => 2, :api => 1} = keys.(:month)
+      assert keys.(:source) == %{people: 3, api: 1}
     end
-  end
 
-  describe "explore_series/1 and explore_totals/1" do
-    test "split by project counts per project" do
+    test "keeps the activity of people who have since left a project" do
+      owner = user_fixture()
+      former = user_fixture()
+      {project, media} = project_with_media(owner, [{former, :editor}])
+      comment!(media, former)
+
+      former
+      |> Projects.get_project_membership_by_user_and_project(project)
+      |> Projects.delete_project_membership()
+
+      assert [%{key: :none, current: 1}] = Statistics.breakdown(query(split: :role))
+
+      assert [%{current: 1}] =
+               Statistics.breakdown(query(split: :person, filters: %{role: [:none]}))
+
+      assert [] = Statistics.breakdown(query(split: :person, filters: %{role: [:owner]}))
+    end
+
+    test "active people can be in several rows but count once in the total" do
       user = user_fixture()
-      project = project_fixture(%{}, owner: user)
-      other_project = project_fixture(%{}, owner: user)
-      media = media_fixture(%{project_id: project.id})
-      other_media = media_fixture(%{project_id: other_project.id})
+      {project, media} = project_with_media(user)
+      {other_project, other_media} = project_with_media(user)
 
       comment!(media, user)
-      comment!(media, user)
+      comment!(media, user, 1)
       comment!(other_media, user)
 
-      series = Statistics.explore_series(days: 14, bucket: :day, split: :project)
-      by_project = Map.new(series, &{&1.project_id, &1.count})
+      query = query(metric: :active, split: :project)
+      rows = query |> Statistics.breakdown() |> by_key()
 
-      assert by_project[project.id] == 2
-      assert by_project[other_project.id] == 1
-
-      totals = Statistics.explore_totals(days: 14, split: :project)
-      assert [%{current: 2}, %{current: 1}] = totals
+      assert Statistics.summary(query).active.current == 1
+      assert rows[project.id].current == 1
+      assert Enum.sum(rows[project.id].buckets) == 2
+      assert rows[other_project.id].current == 1
     end
 
-    test "split by kind separates types, filters restrict" do
+    test "filters combine" do
       user = user_fixture()
-      media = media_fixture(%{project_id: project_fixture(%{}, owner: user).id})
-      comment!(media, user)
-
-      assert [%{type: :comment, api: false, count: 1}] =
-               Statistics.explore_series(days: 14, bucket: :day, split: :kind)
-
-      assert [] =
-               Statistics.explore_series(
-                 days: 14,
-                 bucket: :day,
-                 split: :kind,
-                 filter_kind: :upload_version
-               )
-
-      assert [%{count: 1}] =
-               Statistics.explore_series(
-                 days: 14,
-                 bucket: :day,
-                 split: :none,
-                 filter_source: :human
-               )
-
-      assert [] = Statistics.explore_series(days: 14, bucket: :day, filter_source: :api)
-    end
-
-    test "the active metric counts distinct people" do
-      user_one = user_fixture()
-      user_two = user_fixture()
-      project = project_fixture(%{}, owner: user_one)
-      media = media_fixture(%{project_id: project.id}, for_user: user_two)
-
-      comment!(media, user_one)
-      comment!(media, user_one)
-      comment!(media, user_two)
-
-      assert [%{count: 2}] = Statistics.explore_series(days: 14, bucket: :day, metric: :active)
-
-      assert [%{current: 2, prior: 0}] = Statistics.explore_totals(days: 14, metric: :active)
-    end
-
-    test "totals compute prior-period counts" do
-      user = user_fixture()
-      media = media_fixture(%{project_id: project_fixture(%{}, owner: user).id})
+      other = user_fixture()
+      {project, media} = project_with_media(user, [{other, :editor}])
+      {other_project, other_media} = project_with_media(user)
 
       comment!(media, user)
-      comment!(media, user, at: days_ago(20))
+      comment!(media, other)
+      comment!(other_media, user)
+      activity!(media, user, :upload_version)
 
-      assert [%{current: 1, prior: 1}] = Statistics.explore_totals(days: 14)
+      count = fn filters ->
+        query = query(split: :person, filters: filters)
+        total = Statistics.summary(query).contributions.current
+        assert total == Statistics.breakdown(query) |> Enum.map(& &1.current) |> Enum.sum()
+        total
+      end
+
+      assert count.(%{project: [project.id]}) == 3
+      assert count.(%{project: [project.id, other_project.id]}) == 4
+      assert count.(%{project: [project.id], person: [user.id]}) == 2
+      assert count.(%{project: [project.id], person: [user.id], activity: [:uploads]}) == 1
+      assert count.(%{role: [:editor]}) == 1
+      assert count.(%{person: []}) == 0
     end
   end
 
-  describe "project_member_rollups/2" do
-    test "counts only activity within the given project" do
+  describe "project_members/2 and user_projects/2" do
+    test "count each member's own activity in the project" do
       owner = user_fixture()
-      project = project_fixture(%{}, owner: owner)
-      other_project = project_fixture(%{}, owner: owner)
-      media = media_fixture(%{project_id: project.id})
-      other_media = media_fixture(%{project_id: other_project.id})
+      quiet = user_fixture()
+      {project, media} = project_with_media(owner, [{quiet, :viewer}])
+      {other_project, other_media} = project_with_media(owner)
 
       comment!(media, owner)
-      comment!(media, owner)
+      comment!(media, owner, 20)
+      comment!(media, owner, 100)
       comment!(other_media, owner)
 
-      [rollup] = Statistics.project_member_rollups(project.id, days: 14)
+      assert [first, second] = Statistics.project_members(project.id, query())
+      assert %{lifetime: 0, last_active_at: nil} = first
+      assert first.user.id == quiet.id
+      assert %{current: 1, prior: 1, lifetime: 3} = second
+      assert second.membership.role == :owner
 
-      assert rollup.user.id == owner.id
-      assert rollup.membership.role == :owner
-      assert rollup.current == 2
-      assert rollup.lifetime == 2
+      rows = owner.id |> Statistics.user_projects(query()) |> Map.new(&{&1.project.id, &1})
+      assert %{current: 1, prior: 1, lifetime: 3} = rows[project.id]
+      assert %{current: 1, prior: 0, lifetime: 1} = rows[other_project.id]
+    end
+  end
+
+  test "last_contributed_at/1 includes projects the person has left" do
+    owner = user_fixture()
+    former = user_fixture()
+    {project, media} = project_with_media(owner, [{former, :editor}])
+    assert is_nil(Statistics.last_contributed_at(former.id))
+
+    comment!(media, former)
+
+    former
+    |> Projects.get_project_membership_by_user_and_project(project)
+    |> Projects.delete_project_membership()
+
+    assert %NaiveDateTime{} = Statistics.last_contributed_at(former.id)
+  end
+
+  test "recent_activity/1 counts the bot's updates but not the bot" do
+    user = user_fixture()
+    {project, media} = project_with_media(user)
+    comment!(media, user)
+    comment!(media, user, 30)
+    {:ok, _} = Updates.post_bot_comment(media, "Beep.")
+
+    assert %{updates: 2, users: 1, incidents: 1, projects: 1} = Statistics.recent_activity(14)
+    assert [%{id: id}] = Statistics.recently_active_projects(14)
+    assert id == project.id
+  end
+
+  describe "Accounts.touch_last_seen/1" do
+    test "records at most once an hour, without touching updated_at" do
+      user = user_fixture()
+      assert is_nil(user.last_seen_at)
+
+      seen = Accounts.touch_last_seen(user)
+      stored = Repo.get!(User, user.id)
+      assert stored.last_seen_at == seen.last_seen_at
+      assert stored.updated_at == user.updated_at
+
+      assert Accounts.touch_last_seen(stored) == stored
+
+      earlier = NaiveDateTime.add(stored.last_seen_at, -2, :hour)
+      later = Accounts.touch_last_seen(%{stored | last_seen_at: earlier})
+      assert NaiveDateTime.compare(later.last_seen_at, earlier) == :gt
+    end
+
+    test "does nothing for visitors" do
+      assert is_nil(Accounts.touch_last_seen(nil))
     end
   end
 end

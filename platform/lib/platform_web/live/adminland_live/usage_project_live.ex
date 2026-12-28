@@ -1,9 +1,7 @@
 defmodule PlatformWeb.AdminlandLive.UsageProjectLive do
   @moduledoc """
-  Project drill-down for the Adminland usage dashboard: activity over time
-  within one project, incident status breakdown, and a member roster sorted so
-  the least recently active members — the people most likely to need
-  attention — surface first.
+  One project's usage page: its activity over time, its incidents by status,
+  and its members, least recently active first.
   """
   use PlatformWeb, :live_component
 
@@ -12,43 +10,57 @@ defmodule PlatformWeb.AdminlandLive.UsageProjectLive do
   alias Platform.Material
   alias Platform.Projects
   alias Platform.Statistics
-  alias PlatformWeb.AdminlandLive.UsageComponents
+  alias Platform.Statistics.Query
+  alias PlatformWeb.AdminlandLive.UsageState
 
   def update(assigns, socket) do
-    days = parse_days(assigns[:params])
-    include_api = parse_include_api(assigns[:params])
-    bucket = bucket_for(days)
     project = Projects.get_project!(assigns.params["id"])
-    opts = [days: days, include_api: include_api, project_id: project.id]
 
-    activity = Statistics.activity_over_time(opts ++ [bucket: bucket])
-    members = Statistics.project_member_rollups(project.id, days: days)
+    # The rest of the URL's state is for the main usage page
+    state =
+      UsageState.parse(Map.take(assigns.params, ~w(range from to api)))
+      |> UsageState.change(filters: %{project: [project.id]})
+
+    query = UsageState.to_query(state)
+    summary = Statistics.summary(query)
+
+    {_rows, series, _colors} =
+      query
+      |> Statistics.breakdown()
+      |> Enum.sort_by(&{-&1.current, &1.key})
+      |> Enum.map(&Map.put(&1, :label, activity_label(&1.key)))
+      |> paint(:activity, %{})
 
     {:ok,
      socket
      |> assign(assigns)
-     |> assign(:days, days)
-     |> assign(:include_api, include_api)
+     |> assign(:state, state)
      |> assign(:project, project)
-     |> assign(:stats, Statistics.overview_statistics(opts))
-     |> assign(:activity_chart, UsageComponents.activity_chart_spec(activity, bucket))
-     |> assign(:members, members)
-     |> assign(
-       :status_overview,
-       Material.status_overview_statistics(project_id: project.id)
-     )}
+     |> assign(:summary, summary)
+     |> assign(:series, series)
+     |> assign(:chart, chart_data(query, series, summary.contributions))
+     |> assign(:unit, bucket_noun(Query.window(query).bucket_days))
+     |> assign(:members, Statistics.project_members(project.id, query))
+     |> assign(:status_overview, Material.status_overview_statistics(project_id: project.id))}
+  end
+
+  def handle_event("dates", params, socket) do
+    path = &UsageState.project_path(&1, socket.assigns.project.id)
+    {:noreply, push_dates(socket, params, path)}
   end
 
   def render(assigns) do
+    assigns = assign(assigns, :path, &UsageState.project_path(&1, assigns.project.id))
+
     ~H"""
-    <section class="max-w-3xl mx-auto">
-      <div class="flex flex-col gap-16">
+    <section>
+      <div class="flex flex-col gap-8">
         <div class="flex flex-col gap-4">
           <.link
-            patch={usage_path(@days, @include_api)}
+            patch={UsageState.path(@state)}
             class="text-sm text-neutral-600 hover:text-urge-600 transition flex items-center gap-1 self-start"
           >
-            <Heroicons.arrow_left mini class="h-4 w-4" /> Usage overview
+            <Heroicons.arrow_left mini class="h-4 w-4" /> Explore <%= @project.name %>
           </.link>
           <div class="flex items-center gap-3">
             <span
@@ -60,20 +72,29 @@ defmodule PlatformWeb.AdminlandLive.UsageProjectLive do
             <span class="chip ~neutral uppercase"><%= @project.code %></span>
             <span :if={not @project.active} class="chip ~critical @high">Archived</span>
           </div>
-          <.range_picker days={@days} include_api={@include_api} rest={"/project/#{@project.id}"} />
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <.range_picker state={@state} path={@path} />
+            <.toggle
+              checked={@state.include_api}
+              path={@path.(%{@state | include_api: not @state.include_api})}
+            >
+              Include API activity
+            </.toggle>
+          </div>
+          <.custom_dates state={@state} target={@myself} />
         </div>
 
         <.card>
           <:header>
             <p class="sec-head">Overview</p>
             <p class="sec-subhead">
-              Activity in this project over the past <%= range_label(@days) %>. Times are UTC.
+              Compared with the same length of time before. Days are UTC.
             </p>
           </:header>
           <dl class="mx-auto grid grid-cols-1 gap-px bg-gray-900/5 sm:grid-cols-3 -m-5">
-            <.stat_tile label="Contributions" value={@stats.total_updates} />
-            <.stat_tile label="Active members" value={@stats.active_users} />
-            <.stat_tile label="Active incidents" value={@stats.active_incidents} />
+            <.stat_tile label="Contributions" metric={@summary.contributions} />
+            <.stat_tile label="Active people" metric={@summary.active} />
+            <.stat_tile label="New incidents" metric={@summary.incidents} />
           </dl>
         </.card>
 
@@ -81,14 +102,10 @@ defmodule PlatformWeb.AdminlandLive.UsageProjectLive do
           <:header>
             <p class="sec-head">Activity over time</p>
             <p class="sec-subhead">
-              Contributions per <%= if bucket_for(@days) == :day, do: "day", else: "week" %>, by kind of activity.
+              Contributions per <%= @unit %>, by kind of activity. The dashed line is the previous period.
             </p>
           </:header>
-          <%= if is_nil(@activity_chart) do %>
-            <p class="text-sm text-gray-500">No activity in this window.</p>
-          <% else %>
-            <div id="usage-project-activity-chart" class="w-full" data-vega={@activity_chart}></div>
-          <% end %>
+          <.activity_chart id="usage-project-chart" chart={@chart} series={@series} />
         </.card>
 
         <.card>
@@ -134,7 +151,7 @@ defmodule PlatformWeb.AdminlandLive.UsageProjectLive do
                   <tr class="text-left text-xs text-gray-500 uppercase tracking-wide">
                     <th class="py-2 pr-4 font-medium">Member</th>
                     <th class="py-2 pr-4 font-medium">Role</th>
-                    <th class="py-2 pr-4 font-medium text-right">Last <%= range_label(@days) %></th>
+                    <th class="py-2 pr-4 font-medium text-right">This period</th>
                     <th class="py-2 pr-4 font-medium text-right">Lifetime</th>
                     <th class="py-2 font-medium text-right">Last active</th>
                   </tr>
@@ -144,7 +161,7 @@ defmodule PlatformWeb.AdminlandLive.UsageProjectLive do
                     <tr>
                       <td class="py-2.5 pr-4">
                         <.link
-                          navigate={usage_path(@days, @include_api, "/user/#{rollup.user.username}")}
+                          navigate={UsageState.person_path(@state, rollup.user.username)}
                           class="flex items-center gap-2 font-medium text-gray-900 hover:text-urge-600 transition"
                         >
                           <img
@@ -156,11 +173,11 @@ defmodule PlatformWeb.AdminlandLive.UsageProjectLive do
                         </.link>
                       </td>
                       <td class="py-2.5 pr-4">
-                        <span class="chip ~neutral"><%= rollup.membership.role %></span>
+                        <span class="chip ~neutral"><%= role_label(rollup.membership.role) %></span>
                       </td>
                       <td class="py-2.5 pr-4 text-right tabular-nums">
                         <span class="flex items-center gap-2 justify-end">
-                          <.delta_chip value={rollup.current} prior={rollup.prior} />
+                          <.change_chip current={rollup.current} prior={rollup.prior} />
                           <%= Formatter.format_number(rollup.current) %>
                         </span>
                       </td>

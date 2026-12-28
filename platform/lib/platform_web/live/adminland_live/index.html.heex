@@ -109,7 +109,7 @@
       </nav>
     </div>
   </div>
-  <div class="flex-grow">
+  <div class="flex-grow min-w-0">
     <%= case @live_action do %>
       <% :users -> %>
         <.live_component module={PlatformWeb.AdminlandLive.UserListLive} id="user-list" />

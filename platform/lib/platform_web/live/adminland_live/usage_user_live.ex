@@ -1,9 +1,8 @@
 defmodule PlatformWeb.AdminlandLive.UsageUserLive do
   @moduledoc """
-  Person drill-down for the Adminland usage dashboard. The header separates
-  "last signed in" from "last contributed": the gap between the two
-  distinguishes someone who is gone from someone who signs in but is stuck,
-  which call for different kinds of outreach.
+  One person's usage page. It sets when they were last seen apart from when they
+  last contributed, since the gap between the two tells someone who has left
+  from someone who still visits but may be stuck.
   """
   use PlatformWeb, :live_component
 
@@ -14,30 +13,40 @@ defmodule PlatformWeb.AdminlandLive.UsageUserLive do
   alias Platform.Repo
   alias Platform.Statistics
   alias Platform.Updates
-  alias PlatformWeb.AdminlandLive.UsageComponents
+  alias Platform.Statistics.Query
+  alias PlatformWeb.AdminlandLive.UsageState
 
   def update(assigns, socket) do
-    days = parse_days(assigns[:params])
-    include_api = parse_include_api(assigns[:params])
-    bucket = bucket_for(days)
-
     user =
       case Accounts.get_user_by_username(assigns.params["username"]) do
         nil -> raise Ecto.NoResultsError, queryable: Platform.Accounts.User
         user -> Repo.preload(user, invite_uses: [invite: :owner])
       end
 
-    activity = Statistics.activity_over_time(days: days, bucket: bucket, user_id: user.id)
+    state =
+      UsageState.parse(Map.take(assigns.params, ~w(range from to)))
+      |> UsageState.change(filters: %{person: [user.username]})
+
+    query = UsageState.to_query(state)
+    summary = Statistics.summary(query)
+
+    {_rows, series, _colors} =
+      query
+      |> Statistics.breakdown()
+      |> Enum.sort_by(&{-&1.current, &1.key})
+      |> Enum.map(&Map.put(&1, :label, activity_label(&1.key)))
+      |> paint(:activity, %{})
 
     {:ok,
      socket
      |> assign(assigns)
-     |> assign(:days, days)
-     |> assign(:include_api, include_api)
+     |> assign(:state, state)
      |> assign(:user, user)
-     |> assign(:last_session_at, Statistics.last_session_at(user.id))
-     |> assign(:activity_chart, UsageComponents.activity_chart_spec(activity, bucket))
-     |> assign(:project_rollups, Statistics.user_project_rollups(user.id, days: days))
+     |> assign(:last_contributed_at, Statistics.last_contributed_at(user.id))
+     |> assign(:series, series)
+     |> assign(:chart, chart_data(query, series, summary.contributions))
+     |> assign(:unit, bucket_noun(Query.window(query).bucket_days))
+     |> assign(:project_rollups, Statistics.user_projects(user.id, query))
      |> assign(:recent_updates, Updates.get_updates_by_user(user, limit: 15))
      |> assign(
        :api_tokens,
@@ -50,28 +59,23 @@ defmodule PlatformWeb.AdminlandLive.UsageUserLive do
      )}
   end
 
-  defp last_contributed_at(project_rollups) do
-    project_rollups
-    |> Enum.map(& &1.last_active_at)
-    |> Enum.reject(&is_nil/1)
-    |> case do
-      [] -> nil
-      dates -> Enum.max(dates, NaiveDateTime)
-    end
+  def handle_event("dates", params, socket) do
+    path = &UsageState.person_path(&1, socket.assigns.user.username)
+    {:noreply, push_dates(socket, params, path)}
   end
 
   def render(assigns) do
-    assigns = assign(assigns, :last_contributed_at, last_contributed_at(assigns.project_rollups))
+    assigns = assign(assigns, :path, &UsageState.person_path(&1, assigns.user.username))
 
     ~H"""
-    <section class="max-w-3xl mx-auto">
-      <div class="flex flex-col gap-16">
+    <section>
+      <div class="flex flex-col gap-8">
         <div class="flex flex-col gap-4">
           <.link
-            patch={usage_path(@days, @include_api)}
+            patch={UsageState.path(@state)}
             class="text-sm text-neutral-600 hover:text-urge-600 transition flex items-center gap-1 self-start"
           >
-            <Heroicons.arrow_left mini class="h-4 w-4" /> Usage overview
+            <Heroicons.arrow_left mini class="h-4 w-4" /> Explore <%= @user.username %>
           </.link>
           <div class="flex items-center gap-4">
             <img
@@ -119,21 +123,26 @@ defmodule PlatformWeb.AdminlandLive.UsageUserLive do
               </p>
             </div>
           </div>
-          <.range_picker days={@days} include_api={@include_api} rest={"/user/#{@user.username}"} />
+          <.range_picker state={@state} path={@path} />
+          <.custom_dates state={@state} target={@myself} />
         </div>
 
         <.card>
           <:header>
             <p class="sec-head">Engagement</p>
             <p class="sec-subhead">
-              Someone who signs in but does not contribute may be stuck rather than gone. Times are UTC.
+              Someone who visits but does not contribute may be stuck rather than gone.
             </p>
           </:header>
           <dl class="mx-auto grid grid-cols-1 gap-px bg-gray-900/5 sm:grid-cols-2 -m-5">
             <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2 bg-white px-4 py-8 sm:px-6">
-              <dt class="text-sm font-medium leading-6 text-gray-500">Last signed in</dt>
+              <dt class="text-sm font-medium leading-6 text-gray-500">Last seen</dt>
               <dd class="w-full flex-none text-xl font-medium leading-10 tracking-tight text-gray-900">
-                <.rel_time time={@last_session_at} />
+                <%= if @user.last_seen_at do %>
+                  <.rel_time time={@user.last_seen_at} />
+                <% else %>
+                  Not yet recorded
+                <% end %>
               </dd>
             </div>
             <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2 bg-white px-4 py-8 sm:px-6">
@@ -149,14 +158,10 @@ defmodule PlatformWeb.AdminlandLive.UsageUserLive do
           <:header>
             <p class="sec-head">Activity over time</p>
             <p class="sec-subhead">
-              Their contributions per <%= if bucket_for(@days) == :day, do: "day", else: "week" %>, by kind of activity.
+              Their contributions per <%= @unit %>, by kind of activity. The dashed line is the previous period.
             </p>
           </:header>
-          <%= if is_nil(@activity_chart) do %>
-            <p class="text-sm text-gray-500">No activity in this window.</p>
-          <% else %>
-            <div id="usage-user-activity-chart" class="w-full" data-vega={@activity_chart}></div>
-          <% end %>
+          <.activity_chart id="usage-person-chart" chart={@chart} series={@series} />
         </.card>
 
         <.card>
@@ -181,7 +186,7 @@ defmodule PlatformWeb.AdminlandLive.UsageUserLive do
                   <tr class="text-left text-xs text-gray-500 uppercase tracking-wide">
                     <th class="py-2 pr-4 font-medium">Project</th>
                     <th class="py-2 pr-4 font-medium">Role</th>
-                    <th class="py-2 pr-4 font-medium text-right">Last <%= range_label(@days) %></th>
+                    <th class="py-2 pr-4 font-medium text-right">This period</th>
                     <th class="py-2 pr-4 font-medium text-right">Lifetime</th>
                     <th class="py-2 font-medium text-right">Last active</th>
                   </tr>
@@ -191,7 +196,7 @@ defmodule PlatformWeb.AdminlandLive.UsageUserLive do
                     <tr>
                       <td class="py-2.5 pr-4">
                         <.link
-                          navigate={usage_path(@days, @include_api, "/project/#{rollup.project.id}")}
+                          navigate={UsageState.project_path(@state, rollup.project.id)}
                           class="flex items-center gap-2 font-medium text-gray-900 hover:text-urge-600 transition"
                         >
                           <span
@@ -203,7 +208,7 @@ defmodule PlatformWeb.AdminlandLive.UsageUserLive do
                         </.link>
                       </td>
                       <td class="py-2.5 pr-4">
-                        <span class="chip ~neutral"><%= rollup.membership.role %></span>
+                        <span class="chip ~neutral"><%= role_label(rollup.membership.role) %></span>
                       </td>
                       <td class="py-2.5 pr-4 text-right tabular-nums">
                         <%= Formatter.format_number(rollup.current) %>

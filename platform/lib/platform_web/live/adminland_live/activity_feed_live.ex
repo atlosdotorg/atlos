@@ -25,14 +25,14 @@ defmodule PlatformWeb.AdminlandLive.ActivityFeedLive do
   end
 
   defp assign_statistics(socket) do
-    stats = Platform.Statistics.overview_statistics(days: 14)
+    stats = Platform.Statistics.recent_activity(14)
 
     socket
-    |> assign(:projects, Platform.Statistics.active_projects(days: 14))
-    |> assign(:active_projects_count, stats.active_projects)
-    |> assign(:active_users_count, stats.active_users)
-    |> assign(:active_incidents_count, stats.active_incidents)
-    |> assign(:recent_updates_count, stats.total_updates)
+    |> assign(:projects, Platform.Statistics.recently_active_projects(14))
+    |> assign(:active_projects_count, stats.projects)
+    |> assign(:active_users_count, stats.users)
+    |> assign(:active_incidents_count, stats.incidents)
+    |> assign(:recent_updates_count, stats.updates)
   end
 
   defp perform_search(socket, extend \\ [], opts \\ []) do

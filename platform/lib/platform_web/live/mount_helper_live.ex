@@ -13,7 +13,9 @@ defmodule PlatformWeb.MountHelperLive do
       |> attach_page_params_hook()
       |> attach_metadata(session)
       |> assign_new(:current_user, fn ->
-        Accounts.get_user_by_session_token(user_token)
+        # Moving between live views doesn't make a request, so this is the only
+        # place where we see that activity
+        Accounts.get_user_by_session_token(user_token) |> Accounts.touch_last_seen()
       end)
 
     if is_nil(socket.assigns.current_user) do

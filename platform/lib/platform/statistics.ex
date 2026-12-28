@@ -1,717 +1,459 @@
 defmodule Platform.Statistics do
   @moduledoc """
-  Aggregate usage statistics for the admin usage dashboard.
+  Usage statistics for admins, computed from the `updates` table (the durable
+  activity log) with grouped SQL queries.
 
-  All functions compute their results with grouped SQL queries against the
-  `updates` table (the durable activity log), rather than loading updates into
-  memory. Timestamps are naive UTC, matching the rest of the schema.
+  The usage page is driven by a `Platform.Statistics.Query`: `summary/1`
+  returns its headline numbers and `breakdown/1` splits one of them. Both
+  count the same rows, so they always agree with each other.
 
-  Most functions take a keyword list of options:
+  Activity is counted as follows:
 
-  - `days`: the length of the activity window in days (default 30).
-  - `ending`: the end of the activity window (default: now). Windowed queries
-    cover `ending - days` up to `ending`, so passing `ending: <days ago>`
-    yields the prior period, for period-over-period comparisons.
-  - `project_id`: restrict to activity within one project (supported by
-    `overview_statistics/1` and `activity_over_time/1`).
-  - `user_id`: restrict to one user's activity (supported by
-    `activity_over_time/1`).
-  - `include_api`: whether to include updates made via API tokens (i.e.,
-    updates with no `user_id`). Defaults to `true` for instance-wide counts.
-    Per-user rollups and attention segments always exclude API activity.
+  - An update made by a person is that person's activity.
+  - An update made with an API token has no user. It counts as activity unless
+    `include_api` is false, but never as an active person.
+  - Updates posted by the Atlos bot account are never counted. They are
+    reactions to other activity rather than usage in their own right.
 
-  The updates of the automation account (username "Atlos") are excluded from
-  per-user rollups and attention segments, since they do not represent a
-  human contributor.
+  Days are UTC days, matching how timestamps are stored.
   """
 
   use Memoize
   import Ecto.Query, warn: false
 
-  alias Platform.Repo
   alias Platform.Accounts.User
   alias Platform.Projects.Project
   alias Platform.Projects.ProjectMembership
+  alias Platform.Repo
+  alias Platform.Statistics.Query
   alias Platform.Updates.Update
 
-  @default_window_days 30
+  @bot_username "Atlos"
 
-  # Thresholds for the attention segments. These are starting points, expected
-  # to be tuned once the dashboard has seen real use.
-  @never_started_min_age_days 7
-  @never_started_max_age_days 60
-  @never_started_max_lifetime_updates 3
-  @gone_quiet_min_lifetime_updates 10
-  @gone_quiet_days 21
-  @winding_down_min_prior_updates 10
-  @winding_down_ratio 0.4
-
-  @automation_username "Atlos"
+  # Which bucket of its own period a time falls into, counting from zero
+  defmacrop bucket_index(time, start, prior_start, bucket_seconds) do
+    quote do
+      fragment(
+        "floor(extract(epoch from ? - (case when ? >= ? then ?::timestamp else ?::timestamp end)) / ?::int)::int",
+        unquote(time),
+        unquote(time),
+        unquote(start),
+        unquote(start),
+        unquote(prior_start),
+        unquote(bucket_seconds)
+      )
+    end
+  end
 
   @doc """
-  Instance-wide counts of activity in the window: total updates, distinct
-  contributing users, distinct incidents, and distinct projects.
+  The numbers for each metric over the query's dates and for the same length of
+  time before them, honoring its filters.
 
-  Memoized for one minute, since this powers always-on dashboard tiles.
+  Returns a map from metric to `%{current:, prior:, buckets:, prior_buckets:}`,
+  where the bucket lists hold one count per `Query.window/2` bucket. The
+  `:active` totals count each person once, so they are not the sum of their
+  buckets. `:signups` is only included when it is the query's metric.
   """
-  defmemo overview_statistics(opts \\ []), expires_in: 60_000 do
+  def summary(%Query{} = query) do
+    window = Query.window(query)
+    types = activity_types(query)
+
+    counted =
+      from(f in subquery(facts(query, window)),
+        select: %{
+          contributions: filter(count(), f.type in ^types),
+          edits: filter(count(), f.type == :update_attribute),
+          uploads: filter(count(), f.type == :upload_version),
+          comments: filter(count(), f.type == :comment),
+          incidents: filter(count(), f.type == :create),
+          active: filter(count(f.user_id, :distinct), f.type in ^types)
+        }
+      )
+
+    by_bucket =
+      from(f in counted,
+        group_by: [f.current, f.bucket],
+        select_merge: %{current: f.current, bucket: f.bucket}
+      )
+      |> Repo.all()
+
+    by_period =
+      from(f in counted, group_by: f.current, select_merge: %{current: f.current})
+      |> Repo.all()
+      |> Map.new(&{&1.current, &1})
+
+    metrics =
+      Map.new([:contributions, :edits, :uploads, :comments, :incidents, :active], fn metric ->
+        {metric,
+         %{
+           current: get_in(by_period, [true, metric]) || 0,
+           prior: get_in(by_period, [false, metric]) || 0,
+           buckets: fill(by_bucket, true, metric, window),
+           prior_buckets: fill(by_bucket, false, metric, window)
+         }}
+      end)
+
+    if query.metric == :signups,
+      do: Map.put(metrics, :signups, signups(query, window)),
+      else: metrics
+  end
+
+  @doc """
+  Splits the query's metric along its `split`, with one row per value that had
+  any activity in either period.
+
+  Returns a list of `%{key:, current:, prior:, buckets:}`. Keys are activity
+  names, project ids, user ids, roles, `"YYYY-MM"` sign-up months, or sources.
+  API activity has no person, role, or sign-up month, and is keyed `:api` in
+  those splits. `:none` stands for incidents outside any project, or people
+  who are not currently members of the project they contributed to.
+
+  With the `:active` metric, someone who appears in several rows is counted in
+  each of them, so the rows can add up to more than the total.
+  """
+  def breakdown(%Query{split: :total}), do: []
+  def breakdown(%Query{metric: :signups}), do: []
+
+  def breakdown(%Query{} = query) do
+    window = Query.window(query)
+    types = breakdown_types(query)
+
+    facts =
+      from(f in subquery(facts(query, window)),
+        where: f.type in ^types,
+        group_by: [f.key, f.api, f.current],
+        select: %{key: f.key, api: f.api, current: f.current}
+      )
+
+    counted =
+      if query.metric == :active do
+        from(f in facts,
+          where: not is_nil(f.user_id),
+          select_merge: %{count: count(f.user_id, :distinct)}
+        )
+      else
+        from(f in facts, select_merge: %{count: count()})
+      end
+
+    # People can be active in many buckets, so their totals need their own query
+    by_bucket =
+      from(f in counted, group_by: f.bucket, select_merge: %{bucket: f.bucket}) |> Repo.all()
+
+    by_period = if query.metric == :active, do: Repo.all(counted), else: by_bucket
+
+    totals = Enum.group_by(by_period, &row_key(query.split, &1))
+    buckets = Enum.group_by(by_bucket, &row_key(query.split, &1))
+
+    Enum.map(totals, fn {key, rows} ->
+      %{
+        key: key,
+        current: sum_counts(rows, true),
+        prior: sum_counts(rows, false),
+        buckets: fill(buckets[key], true, :count, window)
+      }
+    end)
+  end
+
+  @doc """
+  A quick count of the last `days` days for the activity page, as
+  `%{updates:, users:, incidents:, projects:}`. Matches the feed beneath it, so
+  it includes the bot's updates, though the bot is not counted as a user.
+  """
+  defmemo recent_activity(days), expires_in: 60_000 do
+    from(u in Update,
+      join: m in assoc(u, :media),
+      left_join: a in assoc(u, :user),
+      where: u.inserted_at >= ^days_ago(days),
+      select: %{
+        updates: count(u.id),
+        users: filter(count(u.user_id, :distinct), a.username != @bot_username),
+        incidents: count(u.media_id, :distinct),
+        projects: count(m.project_id, :distinct)
+      }
+    )
+    |> Repo.one()
+  end
+
+  @doc """
+  Projects with activity in the last `days` days, most recently active first.
+  """
+  defmemo recently_active_projects(days), expires_in: 60_000 do
+    from(p in Project,
+      join: m in assoc(p, :media),
+      join: u in assoc(m, :updates),
+      where: u.inserted_at >= ^days_ago(days),
+      group_by: p.id,
+      order_by: [desc: max(u.inserted_at)]
+    )
+    |> Repo.all()
+  end
+
+  @doc """
+  Every member of a project with their own activity in it, least recently
+  active first. The dates come from the query; its filters are ignored.
+
+  Returns a list of `%{membership:, user:, current:, prior:, lifetime:,
+  last_active_at:}`.
+  """
+  def project_members(project_id, %Query{} = query) do
+    from(pm in ProjectMembership,
+      where: pm.project_id == ^project_id,
+      join: user in assoc(pm, :user),
+      as: :user,
+      left_join: up in subquery(updates_with_project()),
+      as: :update,
+      on: up.user_id == pm.user_id and up.project_id == pm.project_id,
+      group_by: [pm.id, user.id],
+      order_by: [asc_nulls_first: max(up.inserted_at), asc: user.username],
+      select: %{membership: pm, user: user}
+    )
+    |> select_activity(query)
+    |> Repo.all()
+  end
+
+  @doc """
+  Every project a person belongs to with their own activity in it, most
+  recently active first. Like `project_members/2`, but with `project` in place
+  of `user`.
+  """
+  def user_projects(user_id, %Query{} = query) do
+    from(pm in ProjectMembership,
+      where: pm.user_id == ^user_id,
+      join: p in assoc(pm, :project),
+      left_join: up in subquery(updates_with_project()),
+      as: :update,
+      on: up.user_id == pm.user_id and up.project_id == pm.project_id,
+      group_by: [pm.id, p.id],
+      order_by: [desc_nulls_last: max(up.inserted_at), asc: p.name],
+      select: %{membership: pm, project: p}
+    )
+    |> select_activity(query)
+    |> Repo.all()
+  end
+
+  @doc """
+  When a person last contributed anything, anywhere, including to projects they
+  have since left.
+  """
+  def last_contributed_at(user_id) do
+    Repo.one(from(u in Update, where: u.user_id == ^user_id, select: max(u.inserted_at)))
+  end
+
+  # ---- Building blocks ----
+
+  # One row per update in either period, with everything needed to count or group
+  # it. Grouping happens outside of this subquery because Postgres does not
+  # recognize a parameterized expression repeated in GROUP BY as the same one.
+  defp facts(%Query{} = query, window) do
+    bucket_seconds = window.bucket_days * 86_400
+
     from(u in Update,
       as: :update,
       join: m in assoc(u, :media),
       as: :media,
+      left_join: a in assoc(u, :user),
+      as: :user,
+      left_join: pm in ProjectMembership,
+      as: :membership,
+      on: pm.user_id == u.user_id and pm.project_id == m.project_id,
+      where: is_nil(a.id) or a.username != @bot_username,
+      where:
+        (u.inserted_at >= ^window.start and u.inserted_at < ^window.stop) or
+          (u.inserted_at >= ^window.prior_start and u.inserted_at < ^window.prior_stop),
       select: %{
-        total_updates: count(u.id),
-        active_users: count(u.user_id, :distinct),
-        active_incidents: count(u.media_id, :distinct),
-        active_projects: count(m.project_id, :distinct)
-      }
-    )
-    |> in_window(opts)
-    |> maybe_exclude_api(opts)
-    |> then(fn query ->
-      case Keyword.get(opts, :project_id) do
-        nil -> query
-        project_id -> where(query, [media: m], m.project_id == ^project_id)
-      end
-    end)
-    |> Repo.one()
-  end
-
-  @doc """
-  Projects with at least one update in the window, most recently active first.
-
-  Memoized for one minute.
-  """
-  defmemo active_projects(opts \\ []), expires_in: 60_000 do
-    from(p in Project,
-      join: m in assoc(p, :media),
-      join: u in assoc(m, :updates),
-      as: :update,
-      group_by: p.id,
-      order_by: [desc: max(u.inserted_at)],
-      select: p
-    )
-    |> in_window(opts)
-    |> maybe_exclude_api(opts)
-    |> Repo.all()
-  end
-
-  @doc """
-  Update counts over time, bucketed by `:day`, `:week`, or `:month` (the
-  `bucket` option; defaults to `:week`), and broken out by update type and by
-  whether the update came from an API token.
-
-  Returns a list of `%{date: naive_datetime, type: atom, api: boolean,
-  count: integer}`, ordered by date. Buckets with no activity are omitted.
-  """
-  def activity_over_time(opts \\ []) do
-    bucket = bucket_option(opts)
-
-    # The bucketed date is referenced by select-list position ("GROUP BY 1"):
-    # since the bucket is a query parameter, Postgres cannot tell that a
-    # repeated date_trunc expression in GROUP BY is the same one.
-    from(u in Update,
-      as: :update,
-      group_by: [fragment("1"), u.type, is_nil(u.user_id)],
-      order_by: fragment("1"),
-      select: %{
-        date: fragment("date_trunc(?::text, ?)", ^bucket, u.inserted_at),
         type: u.type,
-        api: is_nil(u.user_id),
-        count: count(u.id)
+        user_id: u.user_id,
+        current: fragment("? >= ?", u.inserted_at, ^window.start),
+        bucket: bucket_index(u.inserted_at, ^window.start, ^window.prior_start, ^bucket_seconds)
       }
     )
-    |> in_window(opts)
-    |> maybe_exclude_api(opts)
-    |> then(fn query ->
-      case Keyword.get(opts, :project_id) do
-        nil ->
-          query
-
-        project_id ->
-          from(u in query, join: m in assoc(u, :media), where: m.project_id == ^project_id)
-      end
-    end)
-    |> then(fn query ->
-      case Keyword.get(opts, :user_id) do
-        nil -> query
-        user_id -> where(query, [update: u], u.user_id == ^user_id)
-      end
-    end)
-    |> Repo.all()
+    |> select_key(query.split)
+    |> then(&if(query.include_api, do: &1, else: where(&1, [update: u], not is_nil(u.user_id))))
+    |> filter_facts(query.filters)
   end
 
-  @doc """
-  Per-user activity rollups for every human user: updates in the current
-  window (`current`), updates in the equally sized window before it (`prior`),
-  lifetime updates, and the time of their most recent update.
+  defp select_key(query, :activity),
+    do: select_merge(query, [update: u], %{key: u.type, api: false})
 
-  Returns a list of `%{user: %User{}, current: integer, prior: integer,
-  lifetime: integer, last_active_at: naive_datetime | nil}`. API activity is
-  excluded; so is the automation account.
-  """
-  def user_rollups(opts \\ []) do
-    window_start = window_start(opts)
-    prior_start = NaiveDateTime.add(window_start, -window_days(opts) * 86_400)
+  defp select_key(query, :project),
+    do: select_merge(query, [media: m], %{key: m.project_id, api: false})
 
-    from(user in User,
-      left_join: up in Update,
-      on: up.user_id == user.id,
-      where: user.username != @automation_username,
-      group_by: user.id,
-      select: %{
-        user: user,
-        lifetime: count(up.id),
-        last_active_at: max(up.inserted_at),
-        current: fragment("count(*) filter (where ? >= ?)", up.inserted_at, ^window_start),
-        prior:
-          fragment(
-            "count(*) filter (where ? >= ? and ? < ?)",
-            up.inserted_at,
-            ^prior_start,
-            up.inserted_at,
-            ^window_start
-          )
-      }
-    )
-    |> Repo.all()
+  defp select_key(query, :person),
+    do: select_merge(query, [update: u], %{key: u.user_id, api: is_nil(u.user_id)})
+
+  defp select_key(query, :role),
+    do: select_merge(query, [update: u, membership: pm], %{key: pm.role, api: is_nil(u.user_id)})
+
+  defp select_key(query, :month) do
+    select_merge(query, [update: u, user: a], %{
+      key: fragment("to_char(?, 'YYYY-MM')", a.inserted_at),
+      api: is_nil(u.user_id)
+    })
   end
 
-  @doc """
-  The attention segments for the admin usage dashboard: the people a community
-  manager may want to check in with. Returns a map with three lists of rollups
-  (see `user_rollups/1`):
+  defp select_key(query, split) when split in [:total, :source],
+    do: select_merge(query, [update: u], %{key: fragment("null::text"), api: is_nil(u.user_id)})
 
-  - `never_started`: accounts between #{@never_started_min_age_days} and
-    #{@never_started_max_age_days} days old with fewer than
-    #{@never_started_max_lifetime_updates} lifetime updates, newest first.
-  - `gone_quiet`: contributors with at least #{@gone_quiet_min_lifetime_updates}
-    lifetime updates and no activity in the last #{@gone_quiet_days} days, most
-    recently active first.
-  - `winding_down`: contributors whose updates in the current window fell below
-    #{trunc(@winding_down_ratio * 100)}% of the prior window (with at least
-    #{@winding_down_min_prior_updates} prior updates), steepest decline first.
+  defp filter_facts(query, filters) do
+    Enum.reduce(filters, query, fn
+      {:project, ids}, query ->
+        where(query, [media: m], m.project_id in ^ids)
 
-  Suspended users are excluded from all segments, since they cannot contribute.
-  """
-  def attention_segments(opts \\ []) do
-    now = NaiveDateTime.utc_now()
-    newest_start = NaiveDateTime.add(now, -@never_started_min_age_days * 86_400)
-    oldest_start = NaiveDateTime.add(now, -@never_started_max_age_days * 86_400)
-    quiet_cutoff = NaiveDateTime.add(now, -@gone_quiet_days * 86_400)
+      {:person, ids}, query ->
+        where(query, [update: u], u.user_id in ^ids)
 
-    rollups =
-      user_rollups(opts)
-      |> Enum.reject(fn %{user: user} -> :suspended in (user.restrictions || []) end)
+      {:role, roles}, query ->
+        {none, roles} = Enum.split_with(roles, &(&1 == :none))
+        outsiders = none != []
+
+        where(
+          query,
+          [update: u, membership: pm],
+          pm.role in ^roles or (^outsiders and is_nil(pm.id) and not is_nil(u.user_id))
+        )
+
+      {:source, sources}, query ->
+        where(
+          query,
+          [update: u],
+          (^(:people in sources) and not is_nil(u.user_id)) or
+            (^(:api in sources) and is_nil(u.user_id))
+        )
+
+      {:month, months}, query ->
+        where(query, [user: a], fragment("to_char(?, 'YYYY-MM')", a.inserted_at) in ^months)
+
+      # Only applies to some metrics, so it is applied when counting
+      {:activity, _}, query ->
+        query
+    end)
+  end
+
+  defp signups(%Query{} = query, window) do
+    bucket_seconds = window.bucket_days * 86_400
+
+    facts =
+      from(a in User,
+        as: :user,
+        where: a.username != @bot_username,
+        where:
+          (a.inserted_at >= ^window.start and a.inserted_at < ^window.stop) or
+            (a.inserted_at >= ^window.prior_start and a.inserted_at < ^window.prior_stop),
+        select: %{
+          current: fragment("? >= ?", a.inserted_at, ^window.start),
+          bucket: bucket_index(a.inserted_at, ^window.start, ^window.prior_start, ^bucket_seconds)
+        }
+      )
+      |> filter_signups(query.filters)
+
+    rows =
+      from(f in subquery(facts),
+        group_by: [f.current, f.bucket],
+        select: %{current: f.current, bucket: f.bucket, count: count()}
+      )
+      |> Repo.all()
 
     %{
-      never_started:
-        rollups
-        |> Enum.filter(fn %{user: user, lifetime: lifetime} ->
-          NaiveDateTime.compare(user.inserted_at, newest_start) == :lt and
-            NaiveDateTime.compare(user.inserted_at, oldest_start) == :gt and
-            lifetime < @never_started_max_lifetime_updates
-        end)
-        |> Enum.sort_by(fn %{user: user} -> user.inserted_at end, {:desc, NaiveDateTime}),
-      gone_quiet:
-        rollups
-        |> Enum.filter(fn %{lifetime: lifetime, last_active_at: last_active_at} ->
-          lifetime >= @gone_quiet_min_lifetime_updates and
-            not is_nil(last_active_at) and
-            NaiveDateTime.compare(last_active_at, quiet_cutoff) == :lt
-        end)
-        |> Enum.sort_by(& &1.last_active_at, {:desc, NaiveDateTime}),
-      winding_down:
-        rollups
-        |> Enum.filter(fn %{current: current, prior: prior} ->
-          prior >= @winding_down_min_prior_updates and current < prior * @winding_down_ratio
-        end)
-        |> Enum.sort_by(fn %{current: current, prior: prior} -> current / prior end)
+      current: sum_counts(rows, true),
+      prior: sum_counts(rows, false),
+      buckets: fill(rows, true, :count, window),
+      prior_buckets: fill(rows, false, :count, window)
     }
   end
 
-  @doc """
-  Per-project activity rollups for the window: total updates, distinct human
-  contributors, and the share of updates made by the busiest contributor (a
-  load-concentration/burnout signal; `nil` when the project had no human
-  activity). Ordered by total updates, descending.
+  # Nobody signs up "in" a project, so project and role filters keep the people
+  # who hold a matching membership now.
+  defp filter_signups(query, filters) do
+    memberships =
+      from(pm in ProjectMembership, where: pm.user_id == parent_as(:user).id, select: 1)
 
-  Returns a list of `%{project: %Project{}, total_updates: integer,
-  contributor_count: integer, top_contributor_share: float | nil}`.
-  """
-  def project_rollups(opts \\ []) do
-    per_contributor =
-      from(u in Update,
-        as: :update,
-        join: m in assoc(u, :media),
-        where: not is_nil(m.project_id),
-        group_by: [m.project_id, u.user_id],
-        select: %{project_id: m.project_id, user_id: u.user_id, count: count(u.id)}
-      )
-      |> in_window(opts)
-      |> maybe_exclude_api(opts)
-      |> Repo.all()
-
-    rollups_by_project =
-      per_contributor
-      |> Enum.group_by(& &1.project_id)
-      |> Map.new(fn {project_id, rows} ->
-        total = rows |> Enum.map(& &1.count) |> Enum.sum()
-        human_rows = Enum.reject(rows, &is_nil(&1.user_id))
-
-        top_share =
-          case human_rows do
-            [] -> nil
-            _ -> Enum.max_by(human_rows, & &1.count).count / total
-          end
-
-        {project_id,
-         %{
-           total_updates: total,
-           contributor_count: length(human_rows),
-           top_contributor_share: top_share
-         }}
+    memberships =
+      Enum.reduce(filters, memberships, fn
+        {:project, ids}, acc -> where(acc, [pm], pm.project_id in ^ids)
+        {:role, roles}, acc -> where(acc, [pm], pm.role in ^List.delete(roles, :none))
+        _, acc -> acc
       end)
 
-    from(p in Project, where: p.id in ^Map.keys(rollups_by_project))
-    |> Repo.all()
-    |> Enum.map(fn project -> Map.put(rollups_by_project[project.id], :project, project) end)
-    |> Enum.sort_by(& &1.total_updates, :desc)
-  end
-
-  @doc """
-  Activity rollups for every member of the given project, counting only their
-  updates within that project. Least recently active members first, so the
-  people most likely to need attention surface at the top.
-
-  Returns a list of `%{membership: %ProjectMembership{}, user: %User{},
-  current: integer, prior: integer, lifetime: integer,
-  last_active_at: naive_datetime | nil}`.
-  """
-  def project_member_rollups(project_id, opts \\ []) do
-    window_start = window_start(opts)
-    prior_start = NaiveDateTime.add(window_start, -window_days(opts) * 86_400)
-
-    project_updates =
-      from(u in Update,
-        join: m in assoc(u, :media),
-        where: m.project_id == ^project_id,
-        select: %{id: u.id, user_id: u.user_id, inserted_at: u.inserted_at}
-      )
-
-    from(pm in ProjectMembership,
-      where: pm.project_id == ^project_id,
-      join: user in assoc(pm, :user),
-      left_join: up in subquery(project_updates),
-      on: up.user_id == user.id,
-      group_by: [pm.id, user.id],
-      order_by: [asc_nulls_first: max(up.inserted_at)],
-      select: %{
-        membership: pm,
-        user: user,
-        lifetime: count(up.id),
-        last_active_at: max(up.inserted_at),
-        current: fragment("count(*) filter (where ? >= ?)", up.inserted_at, ^window_start),
-        prior:
-          fragment(
-            "count(*) filter (where ? >= ? and ? < ?)",
-            up.inserted_at,
-            ^prior_start,
-            up.inserted_at,
-            ^window_start
-          )
-      }
-    )
-    |> Repo.all()
-  end
-
-  @doc """
-  Counts of newly registered users in the window (`current`) and in the
-  equally sized window before it (`prior`).
-  """
-  def new_user_statistics(opts \\ []) do
-    {window_start, window_end} = window_bounds(opts)
-    prior_start = NaiveDateTime.add(window_start, -window_days(opts) * 86_400)
-
-    from(u in User,
-      where: u.username != @automation_username,
-      select: %{
-        current:
-          fragment(
-            "count(*) filter (where ? >= ? and ? <= ?)",
-            u.inserted_at,
-            ^window_start,
-            u.inserted_at,
-            ^window_end
-          ),
-        prior:
-          fragment(
-            "count(*) filter (where ? >= ? and ? < ?)",
-            u.inserted_at,
-            ^prior_start,
-            u.inserted_at,
-            ^window_start
-          )
-      }
-    )
-    |> Repo.one()
-  end
-
-  @doc """
-  New user registrations over time, bucketed like `activity_over_time/1`.
-  Returns a list of `%{date: naive_datetime, count: integer}`, ordered by
-  date. Buckets with no registrations are omitted.
-  """
-  def new_users_over_time(opts \\ []) do
-    bucket = bucket_option(opts)
-    {window_start, window_end} = window_bounds(opts)
-
-    from(u in User,
-      where: u.username != @automation_username,
-      where: u.inserted_at >= ^window_start and u.inserted_at <= ^window_end,
-      group_by: fragment("1"),
-      order_by: fragment("1"),
-      select: %{
-        date: fragment("date_trunc(?::text, ?)", ^bucket, u.inserted_at),
-        count: count(u.id)
-      }
-    )
-    |> Repo.all()
-  end
-
-  @explore_metrics [:contributions, :incidents, :active]
-  @explore_splits [:none, :kind, :project, :person, :source]
-
-  @doc """
-  The time-series half of the Explore query engine: update counts bucketed by
-  time and, optionally, split along one dimension.
-
-  Options (beyond the shared window options):
-
-  - `metric`: `:contributions` (all updates), `:incidents` (only `:create`
-    updates), or `:active` (distinct contributing users). Default
-    `:contributions`. (`:signups` is served by `new_users_over_time/1`.)
-  - `split`: `:none`, `:kind`, `:project`, `:person`, or `:source`.
-  - Filters: `filter_project_id`, `filter_user_id`, `filter_kind` (an update
-    type atom), `filter_source` (`:api` or `:human`).
-
-  Returns rows shaped by the split: every row has `date` and `count` (already
-  the requested metric); `:kind` rows add `type` and `api`, `:project` rows
-  add `project_id`, `:person` rows add `user_id` (`nil` for API activity),
-  and `:source` rows add `api`.
-  """
-  def explore_series(opts \\ []) do
-    bucket = bucket_option(opts)
-    metric = explore_metric(opts)
-    base = explore_base(opts) |> in_window(opts)
-
     query =
-      case explore_split(opts) do
-        :none ->
-          from([update: u] in base,
-            group_by: fragment("1"),
-            order_by: fragment("1"),
-            select: %{
-              date: fragment("date_trunc(?::text, ?)", ^bucket, u.inserted_at),
-              count: count(u.id),
-              people: fragment("count(distinct ?)", u.user_id)
-            }
-          )
-
-        :kind ->
-          from([update: u] in base,
-            group_by: [fragment("1"), u.type, is_nil(u.user_id)],
-            order_by: fragment("1"),
-            select: %{
-              date: fragment("date_trunc(?::text, ?)", ^bucket, u.inserted_at),
-              type: u.type,
-              api: is_nil(u.user_id),
-              count: count(u.id),
-              people: fragment("count(distinct ?)", u.user_id)
-            }
-          )
-
-        :project ->
-          from([update: u, media: m] in base,
-            group_by: [fragment("1"), m.project_id],
-            order_by: fragment("1"),
-            select: %{
-              date: fragment("date_trunc(?::text, ?)", ^bucket, u.inserted_at),
-              project_id: m.project_id,
-              count: count(u.id),
-              people: fragment("count(distinct ?)", u.user_id)
-            }
-          )
-
-        :person ->
-          from([update: u] in base,
-            group_by: [fragment("1"), u.user_id],
-            order_by: fragment("1"),
-            select: %{
-              date: fragment("date_trunc(?::text, ?)", ^bucket, u.inserted_at),
-              user_id: u.user_id,
-              count: count(u.id),
-              people: fragment("count(distinct ?)", u.user_id)
-            }
-          )
-
-        :source ->
-          from([update: u] in base,
-            group_by: [fragment("1"), is_nil(u.user_id)],
-            order_by: fragment("1"),
-            select: %{
-              date: fragment("date_trunc(?::text, ?)", ^bucket, u.inserted_at),
-              api: is_nil(u.user_id),
-              count: count(u.id),
-              people: fragment("count(distinct ?)", u.user_id)
-            }
-          )
-      end
-
-    query
-    |> Repo.all()
-    |> Enum.map(&explore_row(&1, metric))
-  end
-
-  @doc """
-  The totals half of the Explore query engine: per-split-value totals for the
-  current window and the equally sized window before it. Takes the same
-  options as `explore_series/1` (minus `bucket`). Every row has `current`
-  and `prior`, plus the same split identifier fields as `explore_series/1`.
-  """
-  def explore_totals(opts \\ []) do
-    metric = explore_metric(opts)
-    {window_start, window_end} = window_bounds(opts)
-    prior_start = NaiveDateTime.add(window_start, -window_days(opts) * 86_400)
-
-    base =
-      explore_base(opts)
-      |> where(
-        [update: u],
-        u.inserted_at >= ^prior_start and u.inserted_at <= ^window_end
-      )
-
-    group =
-      case explore_split(opts) do
-        :none -> dynamic([update: u], fragment("1"))
-        :kind -> nil
-        :project -> dynamic([media: m], m.project_id)
-        :person -> dynamic([update: u], u.user_id)
-        :source -> dynamic([update: u], is_nil(u.user_id))
-      end
-
-    query =
-      from([update: u] in base,
-        select: %{
-          current: fragment("count(*) filter (where ? >= ?)", u.inserted_at, ^window_start),
-          prior:
-            fragment(
-              "count(*) filter (where ? < ?)",
-              u.inserted_at,
-              ^window_start
-            ),
-          current_people:
-            fragment(
-              "count(distinct ?) filter (where ? >= ?)",
-              u.user_id,
-              u.inserted_at,
-              ^window_start
-            ),
-          prior_people:
-            fragment(
-              "count(distinct ?) filter (where ? < ?)",
-              u.user_id,
-              u.inserted_at,
-              ^window_start
-            )
-        }
-      )
-
-    query =
-      case explore_split(opts) do
-        :none ->
-          query
-
-        :kind ->
-          from([update: u] in query,
-            group_by: [u.type, is_nil(u.user_id)],
-            select_merge: %{type: u.type, api: is_nil(u.user_id)}
-          )
-
-        :project ->
-          from([media: m] in query,
-            group_by: ^group,
-            select_merge: %{project_id: m.project_id}
-          )
-
-        :person ->
-          from([update: u] in query,
-            group_by: ^group,
-            select_merge: %{user_id: u.user_id}
-          )
-
-        :source ->
-          from([update: u] in query,
-            group_by: ^group,
-            select_merge: %{api: is_nil(u.user_id)}
-          )
-      end
-
-    query
-    |> Repo.all()
-    |> Enum.map(fn row ->
-      row
-      |> explore_totals_row(metric)
-      |> Map.drop([:current_people, :prior_people])
-    end)
-    |> Enum.sort_by(& &1.current, :desc)
-  end
-
-  defp explore_metric(opts) do
-    case Keyword.get(opts, :metric, :contributions) do
-      m when m in @explore_metrics -> m
-    end
-  end
-
-  defp explore_split(opts) do
-    case Keyword.get(opts, :split, :none) do
-      s when s in @explore_splits -> s
-    end
-  end
-
-  defp explore_row(row, :active), do: row |> Map.put(:count, row.people) |> Map.delete(:people)
-  defp explore_row(row, _metric), do: Map.delete(row, :people)
-
-  defp explore_totals_row(row, :active),
-    do: %{row | current: row.current_people, prior: row.prior_people}
-
-  defp explore_totals_row(row, _metric), do: row
-
-  defp explore_base(opts) do
-    from(u in Update, as: :update, join: m in assoc(u, :media), as: :media)
-    |> then(fn query ->
-      if explore_metric(opts) == :incidents,
-        do: where(query, [update: u], u.type == :create),
+      if Map.has_key?(filters, :project) or Map.has_key?(filters, :role),
+        do: where(query, exists(memberships)),
         else: query
-    end)
-    |> then(fn query ->
-      case Keyword.get(opts, :filter_project_id) do
-        nil -> query
-        id -> where(query, [media: m], m.project_id == ^id)
-      end
-    end)
-    |> then(fn query ->
-      case Keyword.get(opts, :filter_user_id) do
-        nil -> query
-        id -> where(query, [update: u], u.user_id == ^id)
-      end
-    end)
-    |> then(fn query ->
-      case Keyword.get(opts, :filter_kind) do
-        nil -> query
-        kind -> where(query, [update: u], u.type == ^kind and not is_nil(u.user_id))
-      end
-    end)
-    |> then(fn query ->
-      case Keyword.get(opts, :filter_source) do
-        nil -> query
-        :api -> where(query, [update: u], is_nil(u.user_id))
-        :human -> where(query, [update: u], not is_nil(u.user_id))
-      end
+
+    Enum.reduce(filters, query, fn
+      {:person, ids}, query ->
+        where(query, [user: a], a.id in ^ids)
+
+      {:source, sources}, query ->
+        where(query, ^(:people in sources))
+
+      {:month, months}, query ->
+        where(query, [user: a], fragment("to_char(?, 'YYYY-MM')", a.inserted_at) in ^months)
+
+      _, query ->
+        query
     end)
   end
 
-  @doc """
-  Activity rollups for every project the given user is a member of, counting
-  only their updates within each project. Most recently active first.
+  defp activity_types(%Query{filters: %{activity: activities}}),
+    do: Enum.flat_map(activities, &Query.types/1)
 
-  Returns a list of `%{membership: %ProjectMembership{}, project: %Project{},
-  current: integer, prior: integer, lifetime: integer,
-  last_active_at: naive_datetime | nil}`.
-  """
-  def user_project_rollups(user_id, opts \\ []) do
-    window_start = window_start(opts)
-    prior_start = NaiveDateTime.add(window_start, -window_days(opts) * 86_400)
+  defp activity_types(_), do: Ecto.Enum.values(Update, :type)
 
-    user_updates =
-      from(u in Update,
-        join: m in assoc(u, :media),
-        where: u.user_id == ^user_id,
-        select: %{id: u.id, project_id: m.project_id, inserted_at: u.inserted_at}
-      )
+  defp breakdown_types(%Query{metric: metric} = query) when metric in [:contributions, :active],
+    do: activity_types(query)
 
-    from(pm in ProjectMembership,
-      where: pm.user_id == ^user_id,
-      join: p in assoc(pm, :project),
-      left_join: up in subquery(user_updates),
-      on: up.project_id == p.id,
-      group_by: [pm.id, p.id],
-      order_by: [desc_nulls_last: max(up.inserted_at)],
+  defp breakdown_types(%Query{metric: metric}), do: Query.types(metric)
+
+  defp row_key(:activity, %{key: type}), do: Query.activity(type)
+  defp row_key(:source, %{api: api}), do: if(api, do: :api, else: :people)
+  defp row_key(_split, %{api: true}), do: :api
+  defp row_key(_split, %{key: nil}), do: :none
+  defp row_key(_split, %{key: key}), do: key
+
+  defp sum_counts(rows, current),
+    do: rows |> Enum.filter(&(&1.current == current)) |> Enum.map(& &1.count) |> Enum.sum()
+
+  defp fill(rows, current, field, window) do
+    counts =
+      (rows || [])
+      |> Enum.filter(&(&1.current == current))
+      |> Enum.reduce(%{}, fn row, acc ->
+        Map.update(acc, row.bucket, row[field], &(&1 + row[field]))
+      end)
+
+    Enum.map(0..(window.buckets - 1), &Map.get(counts, &1, 0))
+  end
+
+  defp updates_with_project do
+    from(u in Update,
+      join: m in assoc(u, :media),
       select: %{
-        membership: pm,
-        project: p,
-        lifetime: count(up.id),
-        last_active_at: max(up.inserted_at),
-        current: fragment("count(*) filter (where ? >= ?)", up.inserted_at, ^window_start),
-        prior:
-          fragment(
-            "count(*) filter (where ? >= ? and ? < ?)",
-            up.inserted_at,
-            ^prior_start,
-            up.inserted_at,
-            ^window_start
-          )
+        id: u.id,
+        user_id: u.user_id,
+        project_id: m.project_id,
+        inserted_at: u.inserted_at
       }
     )
-    |> Repo.all()
   end
 
-  @doc """
-  When the given user last started a session (i.e., last signed in), or `nil`
-  if they have no recorded session. Together with their last update, this
-  distinguishes someone who is gone from someone who signs in but does not
-  contribute.
-  """
-  def last_session_at(user_id) do
-    from(t in Platform.Accounts.UserToken,
-      where: t.user_id == ^user_id and t.context == "session",
-      select: max(t.inserted_at)
-    )
-    |> Repo.one()
+  defp select_activity(queryable, %Query{} = query) do
+    window = Query.window(query)
+
+    select_merge(queryable, [update: up], %{
+      lifetime: count(up.id),
+      last_active_at: max(up.inserted_at),
+      current:
+        filter(
+          count(up.id),
+          up.inserted_at >= ^window.start and up.inserted_at < ^window.stop
+        ),
+      prior:
+        filter(
+          count(up.id),
+          up.inserted_at >= ^window.prior_start and up.inserted_at < ^window.prior_stop
+        )
+    })
   end
 
-  defp window_days(opts), do: Keyword.get(opts, :days, @default_window_days)
-
-  defp window_bounds(opts) do
-    window_end = Keyword.get(opts, :ending, NaiveDateTime.utc_now())
-    {NaiveDateTime.add(window_end, -window_days(opts) * 86_400), window_end}
-  end
-
-  defp window_start(opts), do: window_bounds(opts) |> elem(0)
-
-  defp bucket_option(opts) do
-    case Keyword.get(opts, :bucket, :week) do
-      b when b in [:day, :week, :month] -> Atom.to_string(b)
-    end
-  end
-
-  # The upper bound is inclusive: timestamps are second-precision, so a strict
-  # bound at "now" would exclude rows inserted in the current second.
-  defp in_window(query, opts) do
-    {window_start, window_end} = window_bounds(opts)
-
-    where(
-      query,
-      [update: u],
-      u.inserted_at >= ^window_start and u.inserted_at <= ^window_end
-    )
-  end
-
-  defp maybe_exclude_api(query, opts) do
-    if Keyword.get(opts, :include_api, true) do
-      query
-    else
-      where(query, [update: u], not is_nil(u.user_id))
-    end
-  end
+  defp days_ago(days), do: NaiveDateTime.add(NaiveDateTime.utc_now(), -days, :day)
 end

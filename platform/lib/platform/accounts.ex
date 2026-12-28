@@ -646,6 +646,25 @@ defmodule Platform.Accounts do
     user.username == "Atlos"
   end
 
+  @doc """
+  Record that the user is using the platform right now. This is called on every
+  page load, so it writes at most once an hour. Accepts and returns nil for
+  convenience.
+  """
+  def touch_last_seen(nil), do: nil
+
+  def touch_last_seen(%User{} = user) do
+    now = NaiveDateTime.utc_now() |> NaiveDateTime.truncate(:second)
+
+    if is_nil(user.last_seen_at) or NaiveDateTime.diff(now, user.last_seen_at) >= 3600 do
+      # Not a changeset, since being seen shouldn't bump updated_at
+      from(u in User, where: u.id == ^user.id) |> Repo.update_all(set: [last_seen_at: now])
+      %{user | last_seen_at: now}
+    else
+      user
+    end
+  end
+
   defmemo get_all_billing_flags(), expires_in: 5000 do
     Repo.all(from u in User, select: u.billing_flags)
     |> List.flatten()
