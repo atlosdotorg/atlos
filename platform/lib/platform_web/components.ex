@@ -37,43 +37,13 @@ defmodule PlatformWeb.Components do
     """
   end
 
-  attr(:class, :string, default: "h-6 w-6")
-
-  @doc "The Atlos laurel, for decoration. Inherits its color from the surrounding text."
-  def laurel(assigns) do
-    ~H"""
-    <svg
-      viewBox="0 0 100 100"
-      fill="currentColor"
-      xmlns="http://www.w3.org/2000/svg"
-      aria-hidden="true"
-      class={@class}
-    >
-      <g>
-        <circle cx="50.51" cy="10.58" r="6.53" />
-        <circle cx="76.11" cy="20.18" r="6.53" />
-        <circle cx="89.81" cy="43.73" r="6.53" />
-        <circle cx="84.94" cy="70.74" r="6.53" />
-        <circle cx="63.70" cy="88.27" r="6.53" />
-        <circle cx="36.05" cy="88.27" r="6.53" />
-        <circle cx="14.93" cy="70.74" r="6.53" />
-        <circle cx="10.19" cy="43.60" r="6.53" />
-        <circle cx="24.14" cy="20.05" r="6.53" />
-      </g>
-    </svg>
-    """
-  end
-
   slot(:inner_block, required: true)
 
   @doc "The dark, branded backdrop used outside of the main application (e.g., when signing in)."
   def interstitial_shell(assigns) do
     ~H"""
-    <div class="relative min-h-screen bg-ink overflow-hidden">
-      <.laurel class="hidden md:block absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 h-[145vh] w-[145vh] max-w-none text-neutral-700 opacity-60 pointer-events-none" />
-      <div class="relative min-h-screen flex justify-center items-center py-12 px-4 sm:px-6 lg:px-8">
-        <%= render_slot(@inner_block) %>
-      </div>
+    <div class="min-h-screen bg-ink flex justify-center items-center py-12 px-4 sm:px-6 lg:px-8">
+      <%= render_slot(@inner_block) %>
     </div>
     """
   end

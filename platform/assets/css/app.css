@@ -101,14 +101,20 @@
     @apply mt-1 text-sm text-gray-600;
   }
 
-  /* Headline: Newsreader Light, with slightly tightened letter-spacing */
-  .page-title {
-    @apply font-serif font-light text-4xl leading-tight text-gray-900;
+  /* Newsreader is reserved for the titles of sign-in and error pages */
+  .display-title {
+    @apply font-serif font-light text-3xl leading-tight text-gray-900;
     letter-spacing: -0.015em;
   }
 
+  /* Everything else in the working interface is set in Geist */
+  .page-title {
+    @apply font-sans font-semibold text-3xl leading-tight text-gray-900;
+    letter-spacing: -0.02em;
+  }
+
   .section-title {
-    @apply font-serif font-light text-3xl leading-tight text-gray-900;
+    @apply font-sans font-semibold text-xl leading-tight text-gray-900;
     letter-spacing: -0.01em;
   }
 

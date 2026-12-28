@@ -76,7 +76,7 @@
             <%= Media.slug_to_display(@media) %>
           </button>
           <% title_classes =
-            "text-2xl font-serif font-light text-neutral-900 sm:text-3xl transition p-1 -m-1 rounded " <>
+            "text-xl font-semibold leading-7 text-neutral-900 sm:text-2xl transition p-1 -m-1 rounded " <>
               if @media.deleted, do: "line-through ", else: "" %>
           <%= if(
        Permissions.can_edit_media?(@current_user, @media, Attribute.get_attribute(:description))

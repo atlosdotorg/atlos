@@ -19,7 +19,7 @@
     <% end %>
     <.card class="overflow-hidden">
       <:header>
-        <p class="section-title"><%= assigns[:title] || "" %></p>
+        <p class="display-title"><%= assigns[:title] || "" %></p>
       </:header>
       <%= if get(@flash, :info) do %>
         <p class="aside ~urge mb-4" role="alert"><%= get(@flash, :info) %></p>
