@@ -13,6 +13,9 @@ export const SitePreview = {
         this.size = this.el.dataset.size;
         this.resizer = new ResizeObserver(() => this.fit());
         this.resizer.observe(this.box);
+        // Sending the download's form makes the browser drop a site that was still loading
+        this.resume = () => this.next && this.load();
+        window.addEventListener("publish:downloading", this.resume);
         this.load();
     },
     updated() {
@@ -30,6 +33,7 @@ export const SitePreview = {
     destroyed() {
         clearTimeout(this.timer);
         this.resizer.disconnect();
+        window.removeEventListener("publish:downloading", this.resume);
     },
     // The new one loads behind the old one, so that nothing flashes
     load() {
@@ -103,6 +107,7 @@ export const SiteDownload = {
             button.disabled = false;
             label.textContent = ready;
             status.textContent = message;
+            window.dispatchEvent(new Event("publish:downloading"));
         };
 
         this.el.addEventListener("submit", event => {
