@@ -23,6 +23,11 @@ defmodule PlatformWeb.ProjectsLive.Show do
       raise NotFound, "Not found"
     end
 
+    if socket.assigns.live_action == :publish and
+         !Permissions.can_publish_project?(socket.assigns.current_user, project) do
+      raise NotFound, "Not found"
+    end
+
     {query, _} = MediaSearch.search_query(MediaSearch.changeset(%{"project_id" => id}))
     query = MediaSearch.filter_viewable(query, socket.assigns.current_user)
 
@@ -169,6 +174,16 @@ defmodule PlatformWeb.ProjectsLive.Show do
               </.link>
             <% end %>
 
+            <%= if Permissions.can_publish_project?(@current_user, @project) do %>
+              <.link
+                navigate={"/projects/#{@project.id}/publish"}
+                class={if @live_action == :publish, do: active_classes, else: inactive_classes}
+              >
+                <Heroicons.globe_alt mini class="opacity-75 -ml-0.5 mr-2 h-5 w-5" />
+                <span>Publish</span>
+              </.link>
+            <% end %>
+
             <%= if Permissions.can_view_project_deleted_media?(@current_user, @project) do %>
               <.link
                 navigate={"/projects/#{@project.id}/deleted"}
@@ -307,6 +322,14 @@ defmodule PlatformWeb.ProjectsLive.Show do
           <.live_component
             module={PlatformWeb.ProjectsLive.ExportComponent}
             id="export"
+            current_user={@current_user}
+            project={@project}
+          />
+        <% end %>
+        <%= if @live_action == :publish do %>
+          <.live_component
+            module={PlatformWeb.ProjectsLive.PublishComponent}
+            id="publish"
             current_user={@current_user}
             project={@project}
           />

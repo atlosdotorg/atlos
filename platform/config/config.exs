@@ -43,6 +43,12 @@ config :esbuild,
       ~w(js/app.js --bundle --target=es2017 --outdir=../priv/static/assets --external:/fonts/* --external:/images/*),
     cd: Path.expand("../assets", __DIR__),
     env: %{"NODE_PATH" => Path.expand("../deps", __DIR__)}
+  ],
+  # The code of the static sites that owners export; see `Platform.Publishing`
+  publishing: [
+    args:
+      ~w(publishing/site.js publishing/outline.js --bundle --minify --target=es2020 --outdir=../priv/publishing --loader:.woff2=file --loader:.svg=dataurl --asset-names=[name]),
+    cd: Path.expand("../assets", __DIR__)
   ]
 
 # Configures Elixir's Logger

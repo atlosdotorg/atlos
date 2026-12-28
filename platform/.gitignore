@@ -35,6 +35,7 @@ platform-*.tar
 
 # Ignore assets that are produced by build tools.
 /priv/static/assets/
+/priv/publishing/
 
 # Ignore digested assets cache.
 /priv/static/cache_manifest.json

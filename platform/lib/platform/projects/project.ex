@@ -18,6 +18,9 @@ defmodule Platform.Projects.Project do
     embeds_many(:attributes, Platform.Projects.ProjectAttribute, on_replace: :delete)
     embeds_many(:attribute_groups, Platform.Projects.ProjectAttributeGroup, on_replace: :delete)
 
+    # What the owner has chosen to publish; see `Platform.Publishing`
+    embeds_one(:publishing_settings, Platform.Publishing.Settings, on_replace: :update)
+
     has_many(:media, Platform.Material.Media)
     has_many(:memberships, Platform.Projects.ProjectMembership)
 

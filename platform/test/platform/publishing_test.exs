@@ -54,8 +54,7 @@ defmodule Platform.PublishingTest do
       for {id, value} <- custom,
           do: %Media.ProjectAttributeValue{id: id, project_id: project.id, value: value}
 
-    Media
-    |> Repo.get!(media.id)
+    %{Repo.get!(Media, media.id) | project_attributes: []}
     |> Ecto.Changeset.change(Map.merge(%{attr_status: "Completed"}, Map.new(changes)))
     |> Ecto.Changeset.put_embed(:project_attributes, values)
     |> Repo.update!()
@@ -96,7 +95,7 @@ defmodule Platform.PublishingTest do
   # Everything that would end up on the site. File copies are instructions to the
   # exporter, so only their public path counts.
   defp public_dump(site),
-    do: dump({site.project, site.incidents, Enum.map(site.files, & &1.path)})
+    do: dump({site.project, site.page, site.incidents, Enum.map(site.files, & &1.path)})
 
   describe "leaks" do
     test "nothing private reaches the public record", context do
@@ -119,7 +118,6 @@ defmodule Platform.PublishingTest do
           project,
           %{
             attr_tags: ["SECRETtag"],
-            attr_restrictions: ["Frozen"],
             attr_more_info: "SECRETmoreinfo",
             attr_general_location: "SECRETlocation",
             auto_metadata: %{"key" => "SECRETautometadata"}
@@ -137,6 +135,9 @@ defmodule Platform.PublishingTest do
         media
         |> Updates.change_from_comment(member, %{"explanation" => "SECRETcomment"})
         |> Updates.create_update_from_changeset()
+
+      # Only now, because frozen incidents don't accept comments
+      media |> Ecto.Changeset.change(attr_restrictions: ["Frozen"]) |> Repo.update!()
 
       token =
         Platform.APIFixtures.api_token_fixture(%{project_id: project.id, name: "SECRETtoken"})
@@ -203,15 +204,19 @@ defmodule Platform.PublishingTest do
     test "adding to the public record is a deliberate act" do
       # If this fails, you are about to publish something new. Check that it is
       # safe for anyone to read, extend the test above, then update this list.
-      assert keys(PublicSite) == [:files, :incidents, :project]
+      assert keys(PublicSite) == [:files, :incidents, :left_out, :page, :project]
+
+      assert keys(PublicSite.Page) ==
+               [:corrections_contact, :intro, :map_provider, :map_style_url, :published_on]
+
       assert keys(PublicSite.Project) == [:code, :color, :description, :name]
 
       assert keys(PublicSite.Incident) ==
                [:description, :display_id, :fields, :graphic, :slug, :sources]
 
-      assert keys(PublicSite.Field) == [:id, :label, :type, :value]
+      assert keys(PublicSite.Field) == [:id, :label, :position, :type, :value]
       assert keys(PublicSite.Source) == [:files, :number, :url]
-      assert keys(PublicSite.File) == [:mime_type, :path]
+      assert keys(PublicSite.File) == [:kind, :path, :thumbnail]
 
       assert Settings.core_fields() ==
                [:date, :time, :geolocation, :geolocation_resolution, :more_info]
@@ -339,13 +344,13 @@ defmodule Platform.PublishingTest do
       dir = "media/#{context.media.slug}"
 
       assert Enum.map(sources, &{&1.number, &1.url, Enum.map(&1.files, fn f -> f.path end)}) == [
-               {1, "https://source.example/2", ["#{dir}/1-1.jpg", "#{dir}/1-2"]},
+               {1, "https://source.example/2", ["#{dir}/1-1.jpg", "#{dir}/1-2.jpg"]},
                {2, nil, ["#{dir}/2-1.jpg"]},
                {3, "https://source.example/4", []}
              ]
 
       assert Enum.map(site.files, & &1.path) ==
-               ["#{dir}/1-1.jpg", "#{dir}/1-2", "#{dir}/2-1.jpg"]
+               ["#{dir}/1-1.jpg", "#{dir}/1-2.jpg", "#{dir}/2-1.jpg"]
 
       assert hd(site.files).file_location == "a.JPG"
     end

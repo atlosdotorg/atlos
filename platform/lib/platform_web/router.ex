@@ -186,6 +186,8 @@ defmodule PlatformWeb.Router do
 
     post("/export/incidents", ExportController, :create_csv_export)
     post("/export/full", ExportController, :create_project_full_export)
+    post("/projects/:id/publish/download", PublishController, :download)
+    get("/projects/:id/publish/preview/*path", PublishController, :preview)
     post("/export/backup_codes", ExportController, :create_backup_codes_export)
 
     live_session :default, on_mount: {MountHelperLive, :authenticated} do
@@ -215,6 +217,7 @@ defmodule PlatformWeb.Router do
       live("/projects/:id/access", ProjectsLive.Show, :access)
       live("/projects/:id/deleted", ProjectsLive.Show, :deleted)
       live("/projects/:id/queue", ProjectsLive.Show, :queue)
+      live("/projects/:id/publish", ProjectsLive.Show, :publish)
 
       live("/profile/:username", ProfilesLive.Show, :show)
       live("/profile/:username/assignments", ProfilesLive.Show, :assignments)

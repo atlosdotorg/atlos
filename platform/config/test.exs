@@ -41,3 +41,8 @@ System.put_env("BILLING_ENABLED", "false")
 
 # Set the "MIX_ENV" environment variable to "test"
 System.put_env("MIX_ENV", "test")
+
+# Tests don't need npm, so the public site's code is stood in for
+config :platform,
+       :publishing_bundle_dir,
+       Path.expand("../test/support/publishing_bundle", __DIR__)

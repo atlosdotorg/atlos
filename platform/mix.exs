@@ -103,6 +103,7 @@ defmodule Platform.MixProject do
       "assets.deploy": [
         "cmd --cd assets npm install",
         "esbuild default --minify",
+        "esbuild publishing",
         "cmd --cd assets npx tailwindcss --input=css/app.css --output=../priv/static/assets/app.css --postcss",
         "phx.digest"
       ]

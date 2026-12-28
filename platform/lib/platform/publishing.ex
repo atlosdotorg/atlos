@@ -14,57 +14,174 @@ defmodule Platform.Publishing do
   alias Platform.Material.Media
   alias Platform.Permissions
   alias Platform.Projects.Project
+  alias Platform.Publishing.FileCleaner
   alias Platform.Publishing.PublicSite
   alias Platform.Publishing.Settings
   alias Platform.Repo
 
-  # Web archives (:wacz) record whole browsing sessions, and :other could be
-  # anything, so neither is published.
-  @publishable_artifact_types [:media, :upload, :viewport, :fullpage, :pdf, :direct_file]
+  # In the order they are shown. Web archives (:wacz) record whole browsing
+  # sessions, and :other could be anything, so neither is published.
+  @publishable_artifact_types [:media, :upload, :direct_file, :viewport, :fullpage, :pdf]
 
   @mention_regex ~r/(?<![\w@.\/])@([A-Za-z0-9_]+)/
   @email_regex ~r/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/
 
   @doc """
-  Builds the public copy of the project.
-
-  Returns `{:error, {:mentions, mentions}}` if any text that would be published
-  names an Atlos user. Each mention says where it is, so the owner can fix it.
+  The project's publishing settings, or the defaults if there are none yet.
   """
-  def build(
-        %Project{} = project,
-        %Settings{source_media: source_media} = settings,
-        %User{} = user
-      )
-      when source_media in [:files, :links] do
+  def get_settings(%Project{publishing_settings: settings}), do: settings || %Settings{}
+
+  def change_settings(%Project{} = project, attrs \\ %{}),
+    do: project |> get_settings() |> Settings.changeset(attrs)
+
+  @doc """
+  Saves the project's publishing settings. Only owners can.
+  """
+  def save_settings(%Project{} = project, attrs, %User{} = user) do
     if Permissions.can_publish_project?(user, project) do
-      {incidents, files} =
+      with {:ok, settings} <-
+             project |> change_settings(attrs) |> Ecto.Changeset.apply_action(:update) do
+        # Written as a whole, so that saved settings are always ones that passed
+        # validation together.
         project
-        |> publishable_media(settings)
-        |> Enum.map(&public_incident(&1, project, settings))
-        |> Enum.unzip()
-
-      site = %PublicSite{
-        project: %PublicSite.Project{
-          name: project.name,
-          code: project.code,
-          color: project.color,
-          description: project.description
-        },
-        incidents: incidents,
-        files: List.flatten(files)
-      }
-
-      case find_mentions(site) do
-        [] -> {:ok, site}
-        mentions -> {:error, {:mentions, mentions}}
+        |> Ecto.Changeset.change()
+        |> Ecto.Changeset.put_embed(:publishing_settings, Map.from_struct(settings))
+        |> Repo.update()
       end
     else
       {:error, :unauthorized}
     end
   end
 
-  defp publishable_media(project, settings) do
+  @doc """
+  Builds the public copy of the project.
+
+  Returns `{:error, {:mentions, mentions}}` if any text that would be published
+  names an Atlos user. Each mention says where it is, so the owner can fix it.
+
+  With `only: slug`, builds a site with just that incident, if it is one that
+  would be published.
+  """
+  def build(project, settings, user, opts \\ [])
+
+  def build(%Project{} = project, %Settings{} = settings, %User{} = user, opts) do
+    cond do
+      not Permissions.can_publish_project?(user, project) ->
+        {:error, :unauthorized}
+
+      not Settings.complete?(settings) ->
+        {:error, :incomplete}
+
+      true ->
+        site = build_site(project, settings, opts)
+
+        case find_mentions(site) do
+          [] -> {:ok, site}
+          mentions -> {:error, {:mentions, mentions}}
+        end
+    end
+  end
+
+  @doc """
+  Everything the owner should know before publishing: how much would be
+  published, what is left out, and what stands in the way.
+
+  This is for the owner only. It includes private information.
+  """
+  def check(%Project{} = project, %Settings{} = settings, %User{} = user) do
+    if Permissions.can_publish_project?(user, project) do
+      {publishable, personal} =
+        project
+        |> visible_media(settings)
+        |> Enum.split_with(&(not personal_information?(&1) or picked_personal?(&1, settings)))
+
+      site = build_site(project, settings, [])
+
+      {:ok,
+       %{
+         incidents: length(site.incidents),
+         files: length(site.files),
+         left_out: site.left_out,
+         mentions: find_mentions(site),
+         # Every incident showing personal information that the scope covers,
+         # whether or not it has been added
+         personal_information:
+           (personal ++ Enum.filter(publishable, &personal_information?/1))
+           |> Enum.sort_by(& &1.inserted_at, {:desc, NaiveDateTime})
+           |> Enum.map(&summary(&1, project)),
+         misleading:
+           publishable
+           |> Enum.filter(&("Deceptive or Misleading" in (&1.attr_sensitive || [])))
+           |> Enum.map(&summary(&1, project))
+       }}
+    else
+      {:error, :unauthorized}
+    end
+  end
+
+  @doc """
+  The incidents an owner can pick from when choosing one by one.
+  """
+  def list_choices(%Project{} = project, %User{} = user) do
+    if Permissions.can_publish_project?(user, project) do
+      project
+      |> visible_media(%Settings{incident_scope: :all})
+      |> Enum.map(&summary(&1, project))
+    else
+      []
+    end
+  end
+
+  defp summary(media, project) do
+    %{
+      id: media.id,
+      display_id: Media.slug_to_display(%{media | project: project}),
+      description: media.attr_description,
+      status: media.attr_status
+    }
+  end
+
+  defp build_site(project, settings, opts) do
+    {incidents, files, left_out} =
+      project
+      |> publishable_media(settings, opts)
+      |> Enum.map(&public_incident(&1, project, settings))
+      |> unzip3()
+
+    %PublicSite{
+      project: %PublicSite.Project{
+        name: project.name,
+        code: project.code,
+        color: project.color,
+        description: project.description
+      },
+      page: %PublicSite.Page{
+        intro:
+          if(settings.intro_enabled,
+            do: %{headline: settings.intro_headline || "", text: settings.intro_text || ""}
+          ),
+        corrections_contact: settings.corrections_contact || "",
+        map_provider: settings.map_provider,
+        map_style_url: if(settings.map_provider == :custom, do: settings.map_style_url),
+        published_on: Date.utc_today()
+      },
+      incidents: incidents,
+      files: List.flatten(files),
+      left_out: List.flatten(left_out)
+    }
+  end
+
+  defp unzip3(list) do
+    {Enum.map(list, &elem(&1, 0)), Enum.map(list, &elem(&1, 1)), Enum.map(list, &elem(&1, 2))}
+  end
+
+  defp publishable_media(project, settings, opts) do
+    project
+    |> visible_media(settings, opts)
+    |> Enum.filter(&(not personal_information?(&1) or picked_personal?(&1, settings)))
+  end
+
+  defp visible_media(project, settings, opts \\ []) do
     # We don't use `Material.query_media/2`, because it loads updates, assignees and members.
     from(m in Media,
       where: m.project_id == ^project.id and not m.deleted,
@@ -72,13 +189,19 @@ defmodule Platform.Publishing do
       preload: [:versions]
     )
     |> filter_scope(settings)
+    |> filter_slug(Keyword.get(opts, :only))
     |> Repo.all()
     |> Enum.reject(&Enum.member?(&1.attr_restrictions || [], "Hidden"))
-    |> Enum.reject(fn media ->
-      Enum.member?(media.attr_sensitive || [], "Personal Information Visible") and
-        media.id not in settings.personal_information_incident_ids
-    end)
   end
+
+  defp personal_information?(media),
+    do: "Personal Information Visible" in (media.attr_sensitive || [])
+
+  defp picked_personal?(media, settings),
+    do: media.id in settings.personal_information_incident_ids
+
+  defp filter_slug(query, nil), do: query
+  defp filter_slug(query, slug), do: where(query, [m], m.slug == ^slug)
 
   defp filter_scope(query, %Settings{incident_scope: :all}), do: query
 
@@ -89,77 +212,118 @@ defmodule Platform.Publishing do
     do: where(query, [m], m.id in ^ids)
 
   defp public_incident(%Media{} = media, project, settings) do
-    {sources, files} =
+    display_id = Media.slug_to_display(%{media | project: project})
+
+    prepared =
       media.versions
       |> Enum.filter(&(&1.visibility == :visible))
       |> Enum.sort_by(& &1.scoped_id)
-      |> Enum.map(&{&1, publishable_artifacts(&1, settings)})
-      |> Enum.reject(fn {version, artifacts} ->
+      |> Enum.map(fn version ->
+        {publishable, refused} =
+          version
+          |> chosen_artifacts(settings)
+          |> Enum.map(&{&1, artifact_kind(&1)})
+          |> Enum.split_with(fn {_, kind} -> is_atom(kind) end)
+
+        {version, publishable, refused}
+      end)
+
+    {sources, files} =
+      prepared
+      |> Enum.reject(fn {version, artifacts, _} ->
         is_nil(version.source_url) and artifacts == []
       end)
       |> Enum.with_index(1)
-      |> Enum.map(fn {{version, artifacts}, number} ->
+      |> Enum.map(fn {{version, artifacts, _}, number} ->
         public_source(version, artifacts, number, media.slug)
       end)
       |> Enum.unzip()
 
+    left_out =
+      for {_, _, refused} <- prepared,
+          {_artifact, {:refused, reason}} <- refused,
+          do: %{incident: display_id, reason: reason}
+
     incident = %PublicSite.Incident{
       slug: media.slug,
-      display_id: Media.slug_to_display(%{media | project: project}),
+      display_id: display_id,
       description: media.attr_description,
       graphic: Media.is_graphic(media),
       fields: public_fields(media, project, settings),
       sources: sources
     }
 
-    {incident, files}
+    {incident, files, left_out}
   end
 
-  defp publishable_artifacts(_version, %Settings{source_media: :links}), do: []
+  defp chosen_artifacts(%{status: :complete} = version, %Settings{source_media: :files}) do
+    version.artifacts
+    |> Enum.filter(&(&1.type in @publishable_artifact_types))
+    |> Enum.sort_by(&Enum.find_index(@publishable_artifact_types, fn type -> type == &1.type end))
+  end
 
-  defp publishable_artifacts(version, %Settings{source_media: :files}) do
-    if version.status == :complete do
-      Enum.filter(version.artifacts, &(&1.type in @publishable_artifact_types))
-    else
-      []
+  defp chosen_artifacts(_version, _settings), do: []
+
+  # What kind of file this is on the site, or why it can't be there. Files are
+  # only published if we know how to remove hidden details from them, such as
+  # where a photo was taken; see `Platform.Publishing.FileCleaner`.
+  defp artifact_kind(artifact) do
+    mime_type = artifact.mime_type || ""
+
+    cond do
+      mime_type == "image/svg+xml" -> {:refused, :file_type}
+      String.starts_with?(mime_type, "image/") -> :image
+      String.starts_with?(mime_type, "video/") -> :video
+      String.starts_with?(mime_type, "audio/") -> :audio
+      # Atlos made these, or found them on the public web
+      mime_type == "application/pdf" and artifact.type in [:pdf, :direct_file] -> :document
+      # Someone's own document can name its author, and we can't remove that
+      mime_type == "application/pdf" -> {:refused, :uploaded_document}
+      true -> {:refused, :file_type}
     end
   end
 
   defp public_source(version, artifacts, number, slug) do
-    copies =
+    {public_files, file_copies} =
       artifacts
       |> Enum.with_index(1)
-      |> Enum.map(fn {artifact, index} ->
+      |> Enum.map(fn {{artifact, kind}, index} ->
+        base = "media/#{slug}/#{number}-#{index}"
+
+        public = %PublicSite.File{
+          path: base <> FileCleaner.extension(kind, artifact.mime_type),
+          thumbnail: if(kind in [:image, :video], do: base <> "-small.jpg"),
+          kind: kind
+        }
+
         copy = %PublicSite.FileCopy{
           artifact_id: artifact.id,
           file_location: artifact.file_location,
-          path: "media/#{slug}/#{number}-#{index}#{safe_extension(artifact.file_location)}"
+          path: public.path,
+          thumbnail: public.thumbnail,
+          kind: kind
         }
 
-        {%PublicSite.File{path: copy.path, mime_type: artifact.mime_type}, copy}
+        {public, copy}
       end)
-
-    {public_files, file_copies} = Enum.unzip(copies)
+      |> Enum.unzip()
 
     {%PublicSite.Source{number: number, url: version.source_url, files: public_files},
      file_copies}
-  end
-
-  defp safe_extension(file_location) do
-    extension = file_location |> Path.extname() |> String.downcase()
-    if extension =~ ~r/\A\.[a-z0-9]{1,5}\z/, do: extension, else: ""
   end
 
   defp public_fields(media, project, settings) do
     # `attributes/1` leaves out custom attributes that are disabled or deleted.
     Attribute.attributes(project: project)
     |> Enum.filter(&picked?(&1, settings))
-    |> Enum.map(fn attr ->
+    |> Enum.with_index()
+    |> Enum.map(fn {attr, position} ->
       %PublicSite.Field{
         id: to_string(attr.name),
         label: attr.label,
         type: attr.type,
-        value: media |> Material.get_attribute_value(attr) |> public_value()
+        value: media |> Material.get_attribute_value(attr) |> public_value(),
+        position: position
       }
     end)
     |> Enum.reject(&(&1.value in [nil, "", []]))
@@ -172,6 +336,19 @@ defmodule Platform.Publishing do
     do: name in settings.core_fields and name in Settings.core_fields()
 
   defp public_value(%Geo.Point{coordinates: {lon, lat}}), do: %{lat: lat, lon: lon}
+
+  # Dates in custom fields are stored as the text of a form's three inputs
+  defp public_value(%{"day" => day, "month" => month, "year" => year}) do
+    with {year, ""} <- Integer.parse(year),
+         {month, ""} <- Integer.parse(month),
+         {day, ""} <- Integer.parse(day),
+         {:ok, date} <- Date.new(year, month, day) do
+      date
+    else
+      _ -> nil
+    end
+  end
+
   defp public_value(value), do: value
 
   defp find_mentions(%PublicSite{} = site) do
@@ -191,7 +368,9 @@ defmodule Platform.Publishing do
     project_text =
       for {label, text} <- [
             {"Name", site.project.name},
-            {"Description", site.project.description}
+            {"Description", site.project.description},
+            {"Intro headline", site.page.intro && site.page.intro.headline},
+            {"Intro text", site.page.intro && site.page.intro.text}
           ],
           do: {%{incident: nil, field: label}, text}
 

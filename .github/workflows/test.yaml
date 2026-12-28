@@ -31,5 +31,7 @@ jobs:
         with:
           otp-version: ${{matrix.otp}}
           elixir-version: ${{matrix.elixir}}
+      # Used to clean the media on public sites
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg imagemagick
       - run: mix deps.get
       - run: mix test

@@ -2,12 +2,14 @@ defmodule Platform.Publishing.PublicSite do
   @moduledoc """
   Everything a published site is allowed to know about a project.
 
-  `project` and `incidents` are the public record. They are plain structs, not
+  `project`, `page` and `incidents` are the public record. They are plain structs, not
   Ecto schemas, so there is no association to follow back to users, comments or
   updates. Public pages must be rendered from them and nothing else.
 
-  `files` is for the exporter only. It says which stored files to copy to which
-  public path, and must never be rendered: stored file names can be revealing.
+  `files` and `left_out` are for the exporter and the owner only. `files` says
+  which stored files to copy to which public path, and `left_out` lists files
+  that can't be published safely. Neither may ever be rendered on the site:
+  stored file names can be revealing.
 
   Adding a key to any of these structs publishes something new. The leak tests
   in `test/platform/publishing_test.exs` pin the keys so that it can't happen by
@@ -20,6 +22,14 @@ defmodule Platform.Publishing.PublicSite do
     defstruct @enforce_keys
   end
 
+  defmodule Page do
+    @moduledoc false
+    # What the owner wrote for the site itself. `intro` is nil if there is no
+    # intro page, and otherwise `%{headline: headline, text: text}`.
+    @enforce_keys [:intro, :corrections_contact, :map_provider, :map_style_url, :published_on]
+    defstruct @enforce_keys
+  end
+
   defmodule Incident do
     @moduledoc false
     @enforce_keys [:slug, :display_id, :description, :graphic, :fields, :sources]
@@ -28,7 +38,8 @@ defmodule Platform.Publishing.PublicSite do
 
   defmodule Field do
     @moduledoc false
-    @enforce_keys [:id, :label, :type, :value]
+    # `position` is the field's place in the list, the same in every incident
+    @enforce_keys [:id, :label, :type, :value, :position]
     defstruct @enforce_keys
   end
 
@@ -42,16 +53,18 @@ defmodule Platform.Publishing.PublicSite do
 
   defmodule File do
     @moduledoc false
-    @enforce_keys [:path, :mime_type]
+    # `kind` is :image, :video, :audio or :document. `thumbnail` is a path too,
+    # and is nil for audio and documents.
+    @enforce_keys [:path, :thumbnail, :kind]
     defstruct @enforce_keys
   end
 
   defmodule FileCopy do
     @moduledoc false
-    @enforce_keys [:artifact_id, :file_location, :path]
+    @enforce_keys [:artifact_id, :file_location, :path, :thumbnail, :kind]
     defstruct @enforce_keys
   end
 
-  @enforce_keys [:project, :incidents, :files]
+  @enforce_keys [:project, :page, :incidents, :files, :left_out]
   defstruct @enforce_keys
 end
