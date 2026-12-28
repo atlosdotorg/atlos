@@ -151,6 +151,10 @@ export function createTimelineHook(defaultStyle, satelliteStyle) {
                     isQueued = true;
                     requestAnimationFrame(() => {
                         isQueued = false;
+                        if (this.feed.matches(":hover")) {
+                            // The highlighted row has moved out from under the mouse
+                            this.highlight(null);
+                        }
                         this.setActiveDay(this.dayInView());
                     });
                 }
