@@ -15,6 +15,9 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
   # Enough to see what there is; the search finds the rest
   @choices_shown 50
 
+  # With more fields than this, groups start closed and there is a search
+  @many_fields 12
+
   def update(assigns, socket) do
     if not Permissions.can_publish_project?(assigns.current_user, assigns.project) do
       raise PlatformWeb.Errors.Unauthorized, "Only project owners can publish"
@@ -27,6 +30,10 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
      |> assign_new(:choices, fn -> nil end)
      |> assign_new(:own_statuses, fn -> own_statuses?(assigns.project) end)
      |> assign_new(:open_extras, fn -> [] end)
+     |> assign_new(:open_groups, fn -> [] end)
+     |> assign_new(:groups_showing_empty, fn -> [] end)
+     |> assign_new(:field_search, fn -> "" end)
+     |> assign(:field_groups, Publishing.list_field_groups(assigns.project))
      |> assign_changeset(Publishing.change_settings(assigns.project))
      |> assign_check()}
   end
@@ -62,8 +69,16 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
 
   # Every change is saved right away, so what is previewed and downloaded is
   # always what is on screen
+  def handle_event("save", %{"_target" => ["settings", "_choice_search"]} = params, socket) do
+    {:noreply, assign(socket, :choice_search, params["settings"]["_choice_search"])}
+  end
+
+  def handle_event("save", %{"_target" => ["settings", "_field_search"]} = params, socket) do
+    {:noreply, assign(socket, :field_search, params["settings"]["_field_search"])}
+  end
+
   def handle_event("save", %{"settings" => params}, socket) do
-    params = Map.drop(params, ["_choice_search"])
+    params = Map.drop(params, ["_choice_search", "_field_search"])
 
     case params["incident_scope"] do
       "completed" ->
@@ -97,8 +112,27 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
     end
   end
 
-  def handle_event("search_choices", %{"value" => search}, socket) do
-    {:noreply, assign(socket, :choice_search, search)}
+  def handle_event("toggle_group", %{"id" => id}, socket) do
+    {:noreply, update(socket, :open_groups, &toggle_in(&1, id))}
+  end
+
+  def handle_event("toggle_empty", %{"id" => id}, socket) do
+    {:noreply, update(socket, :groups_showing_empty, &toggle_in(&1, id))}
+  end
+
+  # Fields aren't form inputs, because the ones that are folded away or don't match
+  # the search aren't on the page, and saving the form would untick them
+  def handle_event("toggle_field", %{"id" => id}, socket) do
+    save_fields(socket, toggle_in(chosen_fields(socket.assigns.settings), id))
+  end
+
+  def handle_event("pick_group", %{"id" => id, "pick" => pick}, socket) do
+    chosen = chosen_fields(socket.assigns.settings)
+    group = Enum.find(socket.assigns.field_groups, &(&1.id == id))
+
+    # Only what's on screen, so that nothing is picked unseen
+    shown = group |> shown_fields(socket.assigns) |> Enum.map(& &1.id)
+    save_fields(socket, if(pick == "all", do: Enum.uniq(chosen ++ shown), else: chosen -- shown))
   end
 
   def handle_event("toggle_choice", %{"id" => id}, socket) do
@@ -115,7 +149,21 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
 
   defp toggle(socket, field, id) do
     ids = Map.fetch!(socket.assigns.settings, field)
-    save(socket, %{to_string(field) => if(id in ids, do: List.delete(ids, id), else: [id | ids])})
+    save(socket, %{to_string(field) => toggle_in(ids, id)})
+  end
+
+  defp toggle_in(ids, id), do: if(id in ids, do: List.delete(ids, id), else: [id | ids])
+
+  defp chosen_fields(settings),
+    do: Enum.map(settings.core_fields, &to_string/1) ++ settings.custom_field_ids
+
+  defp save_fields(socket, ids) do
+    core = Enum.map(Settings.core_fields(), &to_string/1)
+
+    save(socket, %{
+      "core_fields" => Enum.filter(ids, &(&1 in core)),
+      "custom_field_ids" => Enum.reject(ids, &(&1 in core))
+    })
   end
 
   defp save(socket, params) do
@@ -144,16 +192,27 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
     |> Enum.take(@choices_shown)
   end
 
-  defp core_fields(project) do
-    Attribute.attributes(project: project)
-    |> Enum.filter(&(&1.name in Settings.core_fields()))
-    |> Enum.map(&{&1.label, &1.name})
-  end
+  defp many_fields?(groups),
+    do: groups |> Enum.map(&length(&1.fields)) |> Enum.sum() > @many_fields
 
-  defp custom_fields(project) do
-    Attribute.attributes(project: project)
-    |> Enum.filter(&(&1.schema_field == :project_attributes))
-    |> Enum.map(&{&1.label, &1.name})
+  defp matches?(field, search),
+    do:
+      String.contains?(String.downcase(field.label), search |> String.downcase() |> String.trim())
+
+  defp searching?(search), do: String.trim(search) != ""
+
+  # Fields that nobody has filled in add nothing to the site, so they stay out of the
+  # way unless they are chosen, searched for or asked for
+  defp shown_fields(group, assigns) do
+    chosen = chosen_fields(assigns.settings)
+
+    Enum.filter(group.fields, fn field ->
+      if searching?(assigns.field_search),
+        do: matches?(field, assigns.field_search),
+        else:
+          field.id in chosen or Map.has_key?(assigns.check.examples, field.id) or
+            group.id in assigns.groups_showing_empty
+    end)
   end
 
   defp statuses(), do: Attribute.options(Attribute.get_attribute(:status))
@@ -162,6 +221,16 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
     changeset.valid? and Settings.complete?(settings) and check.mentions == [] and
       check.incidents > 0
   end
+
+  defp example(nil), do: nil
+
+  defp example(%{lat: lat, lon: lon}),
+    do: "#{Float.round(lat / 1, 5)}, #{Float.round(lon / 1, 5)}"
+
+  defp example(%Date{} = date), do: Calendar.strftime(date, "%-d %B %Y")
+  defp example(%Time{} = time), do: Calendar.strftime(time, "%H:%M")
+  defp example(values) when is_list(values), do: Enum.join(values, ", ")
+  defp example(value), do: value |> to_string() |> String.slice(0, 200)
 
   defp count(1, word), do: "1 #{word}"
   defp count(n, word), do: "#{Formatter.format_number(n)} #{word}s"
@@ -174,6 +243,7 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
   attr(:number, :integer, required: true)
   attr(:title, :string, required: true)
   attr(:subtitle, :string, default: nil)
+  attr(:unanswered, :boolean, default: false)
   slot(:inner_block, required: true)
 
   defp step(assigns) do
@@ -186,7 +256,12 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
         <%= @number %>
       </span>
       <div class="grow min-w-0">
-        <h2 class="text-lg font-medium text-gray-900"><%= @title %></h2>
+        <h2 class="text-lg font-medium text-gray-900">
+          <%= @title %>
+          <span :if={@unanswered} class="chip ~yellow inline-block text-xs align-middle ml-1">
+            Choose one
+          </span>
+        </h2>
         <p :if={@subtitle} class="text-sm text-gray-500"><%= @subtitle %></p>
         <div class="mt-3"><%= render_slot(@inner_block) %></div>
       </div>
@@ -218,7 +293,7 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
           phx-target={@myself}
           aria-expanded={to_string(@open)}
           aria-label={"#{if(@open, do: @close_label, else: @open_label)}: #{@title}"}
-          class="base-button flex-none"
+          class={if(@open, do: "text-button flex-none text-sm", else: "base-button flex-none")}
         >
           <%= if @open, do: @close_label, else: @open_label %>
         </button>
@@ -234,6 +309,7 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
   attr(:type, :string, default: "radio")
   attr(:label, :string, required: true)
   attr(:hint, :string, default: nil)
+  attr(:count, :integer, default: nil)
 
   defp choice(assigns) do
     ~H"""
@@ -247,9 +323,136 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
       />
       <span class="text-sm text-gray-900">
         <%= @label %>
+        <span :if={@count} class="text-gray-500 ml-1 tabular-nums">
+          <%= Formatter.format_number(@count) %>
+        </span>
         <span :if={@hint} class="block text-gray-500"><%= @hint %></span>
       </span>
     </label>
+    """
+  end
+
+  attr(:field, :map, required: true)
+  attr(:checked, :boolean, required: true)
+  attr(:example, :string, default: nil)
+  attr(:myself, :any, required: true)
+
+  # A field readers can see, and what it says in one of the incidents
+  defp field_choice(assigns) do
+    ~H"""
+    <label class="!flex items-start gap-3 !mt-0 px-4 py-2 cursor-pointer hover:bg-gray-50 !font-normal text-sm">
+      <input
+        type="checkbox"
+        checked={@checked}
+        phx-click="toggle_field"
+        phx-value-id={@field.id}
+        phx-target={@myself}
+        class="mt-0.5 h-4 w-4 flex-none rounded border-gray-300 text-urge-600 focus:ring-urge-500"
+      />
+      <span class="grow min-w-0 sm:flex gap-4">
+        <span class="block sm:w-56 flex-none text-gray-900 break-words"><%= @field.label %></span>
+        <span class="block min-w-0 truncate text-gray-500" title={@example}>
+          <%= @example || "Not filled in" %>
+        </span>
+      </span>
+    </label>
+    """
+  end
+
+  # The project's own attribute group, closed or open. It takes the page's assigns,
+  # and has to say which fields are chosen even while they are out of sight.
+  attr(:group, :map, required: true)
+  attr(:page, :map, required: true)
+
+  defp field_group(assigns) do
+    %{group: group, page: page} = assigns
+    chosen = chosen_fields(page.settings)
+    fields = shown_fields(group, page)
+    searching = searching?(page.field_search)
+
+    assigns =
+      assign(assigns,
+        # The only group needs no heading, and nothing to open it with
+        heading: length(page.field_groups) > 1 or many_fields?(page.field_groups),
+        open: searching or not many_fields?(page.field_groups) or group.id in page.open_groups,
+        fixed: searching or not many_fields?(page.field_groups),
+        searching: searching,
+        # Short lists are safer to pick from one by one
+        pick_all: many_fields?(page.field_groups) and length(fields) > 3,
+        chosen: chosen,
+        chosen_here: Enum.filter(group.fields, &(&1.id in chosen)),
+        fields: fields,
+        all_shown_chosen: fields != [] and Enum.all?(fields, &(&1.id in chosen)),
+        empty: Enum.reject(group.fields, &(&1.id in chosen or page.check.examples[&1.id]))
+      )
+
+    ~H"""
+    <div :if={@fields != [] or not @searching} id={"publish-group-#{@group.id}"}>
+      <button
+        :if={@heading}
+        type="button"
+        phx-click="toggle_group"
+        phx-value-id={@group.id}
+        phx-target={@page.myself}
+        disabled={@fixed}
+        aria-expanded={to_string(@open)}
+        class="w-full flex items-center gap-3 px-4 py-3 text-left text-sm enabled:hover:bg-gray-50"
+      >
+        <Heroicons.chevron_right
+          :if={not @fixed}
+          mini
+          class={"h-5 w-5 flex-none text-gray-400 transition-transform " <> if(@open, do: "rotate-90", else: "")}
+        />
+        <span class="grow min-w-0">
+          <span class="block font-medium text-gray-900"><%= @group.name || "General" %></span>
+          <span :if={not @open and @chosen_here != []} class="block truncate text-gray-500">
+            <%= Enum.map_join(@chosen_here, ", ", & &1.label) %>
+          </span>
+        </span>
+        <span class="flex-none text-gray-500 tabular-nums">
+          <%= length(@chosen_here) %> of <%= length(@group.fields) %>
+        </span>
+      </button>
+      <div :if={@open} class={if(@heading, do: "border-t bg-white", else: "")}>
+        <div class="divide-y divide-gray-100 max-h-[28rem] overflow-y-auto">
+          <.field_choice
+            :for={field <- @fields}
+            field={field}
+            checked={field.id in @chosen}
+            example={example(@page.check.examples[field.id])}
+            myself={@page.myself}
+          />
+        </div>
+        <div
+          :if={not @searching and (@pick_all or @empty != [])}
+          class="flex flex-wrap gap-x-5 gap-y-1 px-4 py-2 border-t border-gray-100 text-sm"
+        >
+          <button
+            :if={@pick_all}
+            type="button"
+            phx-click="pick_group"
+            phx-value-id={@group.id}
+            phx-value-pick={if(@all_shown_chosen, do: "none", else: "all")}
+            phx-target={@page.myself}
+            class="text-button"
+          >
+            <%= if @all_shown_chosen, do: "Untick all", else: "Tick all" %>
+          </button>
+          <button
+            :if={@empty != []}
+            type="button"
+            phx-click="toggle_empty"
+            phx-value-id={@group.id}
+            phx-target={@page.myself}
+            class="text-button"
+          >
+            <%= if @group.id in @page.groups_showing_empty, do: "Hide", else: "Show" %> <%= length(
+              @empty
+            ) %> not filled in
+          </button>
+        </div>
+      </div>
+    </div>
     """
   end
 
@@ -299,7 +502,7 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
         <div class="mb-6 max-w-prose">
           <p class="sec-head text-xl">Publish</p>
           <p class="sec-subhead">
-            Make a public website from this project, to put on your own web host. Comments, history and the people who worked on it are never included.
+            Make a public website from this project, to put on your own web host. Comments, history and the people who worked on it are never included. Your choices save as you go.
           </p>
         </div>
         <.form
@@ -320,6 +523,7 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
                   value="completed"
                   checked={@settings.incident_scope == :by_status and not @own_statuses}
                   label="Completed incidents"
+                  count={Map.get(@check.status_counts, "Completed", 0)}
                   hint="The ones your team has finished checking."
                 />
                 <.choice
@@ -340,6 +544,7 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
                     value={status}
                     checked={status in @settings.statuses}
                     label={status}
+                    count={Map.get(@check.status_counts, status, 0)}
                   />
                 </div>
                 <.choice
@@ -347,6 +552,7 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
                   value="all"
                   checked={@settings.incident_scope == :all}
                   label="Every incident"
+                  count={@check.status_counts |> Map.values() |> Enum.sum()}
                   hint="Including unfinished ones. Hidden and deleted incidents still stay out."
                 />
                 <.choice
@@ -362,8 +568,6 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
                     value={@choice_search}
                     placeholder="Search incidents"
                     aria-label="Search incidents"
-                    phx-keyup="search_choices"
-                    phx-target={@myself}
                     phx-debounce="200"
                     class="input-base mb-2"
                   />
@@ -383,7 +587,10 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
                   class="mt-4 rounded-lg border border-amber-300 bg-amber-50"
                 >
                   <p class="text-sm text-amber-900 px-3 py-2">
-                    Left out because they show personal information. Tick one to publish it anyway.
+                    <%= if length(@check.personal_information) == 1,
+                      do: "This one shows personal information, so it's left out unless you tick it.",
+                      else:
+                        "These show personal information, so they're left out unless you tick them." %>
                   </p>
                   <div class="divide-y bg-white rounded-b-lg max-h-60 overflow-y-auto">
                     <.incident_choice
@@ -397,7 +604,12 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
                 </div>
               </.step>
 
-              <.step id="publish-media" number={2} title="Do you want to show the photos and videos?">
+              <.step
+                id="publish-media"
+                number={2}
+                title="Do you want to show the photos and videos?"
+                unanswered={is_nil(@settings.source_media)}
+              >
                 <.choice
                   name="settings[source_media]"
                   value="files"
@@ -418,27 +630,29 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
                 id="publish-details"
                 number={3}
                 title="What should readers see about each incident?"
-                subtitle="The description, reference and source links are always shown."
+                subtitle="Beside each is an example from your incidents. The description, reference and source links are always shown."
               >
-                <input type="hidden" name="settings[core_fields][]" value="" />
-                <input type="hidden" name="settings[custom_field_ids][]" value="" />
-                <div class="grid sm:grid-cols-2 gap-x-6">
-                  <.choice
-                    :for={{label, name} <- core_fields(@project)}
-                    type="checkbox"
-                    name="settings[core_fields][]"
-                    value={name}
-                    checked={name in @settings.core_fields}
-                    label={label}
-                  />
-                  <.choice
-                    :for={{label, id} <- custom_fields(@project)}
-                    type="checkbox"
-                    name="settings[custom_field_ids][]"
-                    value={id}
-                    checked={id in @settings.custom_field_ids}
-                    label={label}
-                  />
+                <input
+                  :if={many_fields?(@field_groups)}
+                  type="search"
+                  name="settings[_field_search]"
+                  value={@field_search}
+                  placeholder="Search attributes"
+                  aria-label="Search attributes"
+                  phx-debounce="200"
+                  class="input-base mb-3"
+                />
+                <div class="border rounded-lg divide-y overflow-hidden">
+                  <.field_group :for={group <- @field_groups} group={group} page={assigns} />
+                  <p
+                    :if={
+                      searching?(@field_search) and
+                        Enum.all?(@field_groups, &(shown_fields(&1, assigns) == []))
+                    }
+                    class="px-4 py-3 text-sm text-gray-500"
+                  >
+                    No attributes match your search.
+                  </p>
                 </div>
               </.step>
 
@@ -641,7 +855,7 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
               </button>
             <% end %>
             <p class="text-sm text-gray-500 mt-2">
-              Opens the site in a new tab, so you can click around as a reader would. Only project owners can open it.
+              Opens in a new tab, as readers will see it. Only project owners can open it.
             </p>
 
             <%= if @ready do %>
@@ -663,7 +877,7 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
               </button>
             <% end %>
             <p class="text-sm text-gray-500 mt-2">
-              You get a ZIP. Put its “site” folder on any web host. Nothing is public until you do. To update it later, download it again.
+              A ZIP for your own web host. Nothing is public until you upload it. To update the site, download it again.
             </p>
           </div>
         </.card>

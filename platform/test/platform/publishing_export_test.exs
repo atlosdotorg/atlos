@@ -386,8 +386,16 @@ defmodule Platform.PublishingExportTest do
       assert has_element?(view, "a", "Preview")
       assert %{source_media: :links} = Repo.get!(Project, project.id).publishing_settings
 
-      # Personal information is added one by one
+      # Personal information is added one by one, and counted only then
+      count = fn ->
+        project = Repo.get!(Project, project.id)
+        {:ok, check} = Publishing.check(project, project.publishing_settings, context.owner)
+        check.status_counts
+      end
+
+      assert count.() == %{"Completed" => 1}
       view |> element("#personal-information input") |> render_click()
+      assert count.() == %{"Completed" => 2}
       assert has_element?(view, "#publish-count", "2 incidents")
 
       assert Repo.get!(Project, project.id).publishing_settings.personal_information_incident_ids ==
@@ -432,6 +440,88 @@ defmodule Platform.PublishingExportTest do
       assert has_element?(view, "#publish-checks", "Fix the problem")
       refute has_element?(view, "a", "Preview")
       assert Repo.get!(Project, project.id).publishing_settings.map_provider == :openfreemap
+    end
+
+    test "keeps long lists of fields in the project's groups", context do
+      attribute = fn name, attrs ->
+        Map.merge(%{id: Ecto.UUID.generate(), name: name, type: :text, enabled: true}, attrs)
+      end
+
+      wind = attribute.("Wind", %{})
+      note = attribute.("Doubts", %{decorator_for: wind.id})
+      others = for n <- 1..20, do: attribute.("Extra #{n}", %{})
+      group = %{name: "Weather", member_ids: [wind.id, "time"]}
+
+      project =
+        context.project
+        |> Ecto.Changeset.change()
+        |> Ecto.Changeset.put_embed(
+          :attributes,
+          Enum.map([wind, note | others], &struct!(Platform.Projects.ProjectAttribute, &1))
+        )
+        |> Ecto.Changeset.put_embed(:attribute_groups, [
+          struct!(Platform.Projects.ProjectAttributeGroup, group)
+        ])
+        |> Repo.update!()
+
+      media = incident(project, %{attr_date: ~D[2026-10-17]}, [])
+
+      %{media | project_attributes: []}
+      |> Ecto.Changeset.change(%{
+        project_attributes: [
+          %Platform.Material.Media.ProjectAttributeValue{
+            id: wind.id,
+            project_id: project.id,
+            value: "Gusts"
+          }
+        ]
+      })
+      |> Repo.update!()
+
+      [%{id: "ungrouped"}, %{id: weather, name: "Weather", fields: fields}] =
+        Publishing.list_field_groups(project)
+
+      assert Enum.map(fields, & &1.label) == ["Time", "Wind", "Wind: Doubts"]
+
+      {:ok, view, _} = live(context.conn, "/projects/#{project.id}/publish")
+      saved = fn -> Repo.get!(Project, project.id).publishing_settings end
+      click = &(view |> element("#publish-details " <> &1) |> render_click())
+      group = "#publish-group-#{weather}"
+
+      # Closed to begin with, and shows only what's filled in
+      refute has_element?(view, "#{group} input")
+      click.("#{group} button")
+      assert has_element?(view, "#{group} label", "Gusts")
+      refute has_element?(view, "#{group} label", "Doubts")
+
+      click.("input[phx-value-id='#{wind.id}']")
+      assert saved.().custom_field_ids == [wind.id]
+      click.("#{group} button[phx-click='toggle_empty']")
+      assert has_element?(view, "#{group} label", "Doubts")
+
+      # What's chosen out of sight stays chosen
+      click.("#{group} button[phx-click='toggle_group']")
+      refute has_element?(view, "#{group} input")
+      assert has_element?(view, group, "1 of 3")
+
+      search = fn text ->
+        view
+        |> form("#publish-form", settings: %{_field_search: text})
+        |> render_change(%{"_target" => ["settings", "_field_search"]})
+      end
+
+      search.("extra 20")
+      assert has_element?(view, "#publish-details label", "Extra 20")
+      refute has_element?(view, "#publish-details label", "Extra 2 ")
+      refute has_element?(view, group)
+      click.("input[phx-value-id='#{List.last(others).id}']")
+      assert search.("nothing like it") =~ "No attributes match"
+      view |> form("#publish-form", settings: %{source_media: "links"}) |> render_change()
+
+      assert Enum.sort(saved.().custom_field_ids) ==
+               Enum.sort([wind.id, List.last(others).id])
+
+      assert saved.().core_fields == [:date, :geolocation]
     end
 
     test "says who is named and where", context do

@@ -73,7 +73,7 @@ defmodule Platform.Publishing do
         {:error, :incomplete}
 
       true ->
-        site = build_site(project, settings, opts)
+        site = build_site(project, settings, publishable_media(project, settings, opts))
 
         case find_mentions(site) do
           [] -> {:ok, site}
@@ -93,13 +93,15 @@ defmodule Platform.Publishing do
       {publishable, personal} =
         project
         |> visible_media(settings)
-        |> Enum.split_with(&(not personal_information?(&1) or picked_personal?(&1, settings)))
+        |> Enum.split_with(&publishable?(&1, settings))
 
-      site = build_site(project, settings, [])
+      site = build_site(project, settings, publishable)
 
       {:ok,
        %{
          incidents: length(site.incidents),
+         status_counts: status_counts(project, settings),
+         examples: examples(publishable, project),
          files: length(site.files),
          left_out: site.left_out,
          mentions: find_mentions(site),
@@ -117,6 +119,64 @@ defmodule Platform.Publishing do
     else
       {:error, :unauthorized}
     end
+  end
+
+  # How many incidents of each status would be published if it were chosen
+  defp status_counts(project, settings) do
+    from(m in Media,
+      where: m.project_id == ^project.id and not m.deleted,
+      select: struct(m, [:id, :attr_status, :attr_restrictions, :attr_sensitive])
+    )
+    |> Repo.all()
+    |> Enum.filter(&(not hidden?(&1) and publishable?(&1, settings)))
+    |> Enum.frequencies_by(& &1.attr_status)
+  end
+
+  # What each field that could be published holds, from the first incident that has
+  # it, so that the owner can see what they are choosing
+  defp examples(media, project) do
+    for attr <- Attribute.attributes(project: project),
+        offered?(attr),
+        value = Enum.find_value(media, &filled_in_value(&1, attr)),
+        into: %{},
+        do: {to_string(attr.name), value}
+  end
+
+  @doc """
+  The fields an owner can pick from, in the project's own attribute groups. Fields
+  that are in no group come first, under a group with no name.
+  """
+  def list_field_groups(%Project{} = project) do
+    fields =
+      [project: project]
+      |> Attribute.attributes()
+      |> Enum.filter(&offered?/1)
+      |> Enum.sort_by(&(&1.schema_field == :project_attributes))
+
+    labels = Map.new(fields, &{to_string(&1.name), &1.label})
+
+    group_of =
+      for group <- project.attribute_groups, id <- group.member_ids, into: %{}, do: {id, group.id}
+
+    grouped =
+      Enum.group_by(
+        fields,
+        # A field that adds to another one goes wherever that one is
+        &Map.get(group_of, to_string((&1.is_decorator && &1.parent) || &1.name)),
+        fn attr ->
+          parent = attr.is_decorator && labels[to_string(attr.parent)]
+
+          %{
+            id: to_string(attr.name),
+            custom: attr.schema_field == :project_attributes,
+            label: if(parent, do: "#{parent}: #{attr.label}", else: attr.label)
+          }
+        end
+      )
+
+    for group <- [%{id: nil, name: nil} | project.attribute_groups],
+        fields = grouped[group.id],
+        do: %{id: group.id || "ungrouped", name: group.name, fields: fields}
   end
 
   @doc """
@@ -141,10 +201,9 @@ defmodule Platform.Publishing do
     }
   end
 
-  defp build_site(project, settings, opts) do
+  defp build_site(project, settings, media) do
     {incidents, files, left_out} =
-      project
-      |> publishable_media(settings, opts)
+      media
       |> Enum.map(&public_incident(&1, project, settings))
       |> unzip3()
 
@@ -178,7 +237,7 @@ defmodule Platform.Publishing do
   defp publishable_media(project, settings, opts) do
     project
     |> visible_media(settings, opts)
-    |> Enum.filter(&(not personal_information?(&1) or picked_personal?(&1, settings)))
+    |> Enum.filter(&publishable?(&1, settings))
   end
 
   defp visible_media(project, settings, opts \\ []) do
@@ -191,8 +250,13 @@ defmodule Platform.Publishing do
     |> filter_scope(settings)
     |> filter_slug(Keyword.get(opts, :only))
     |> Repo.all()
-    |> Enum.reject(&Enum.member?(&1.attr_restrictions || [], "Hidden"))
+    |> Enum.reject(&hidden?/1)
   end
+
+  defp hidden?(media), do: "Hidden" in (media.attr_restrictions || [])
+
+  defp publishable?(media, settings),
+    do: not personal_information?(media) or picked_personal?(media, settings)
 
   defp personal_information?(media),
     do: "Personal Information Visible" in (media.attr_sensitive || [])
@@ -322,12 +386,20 @@ defmodule Platform.Publishing do
         id: to_string(attr.name),
         label: attr.label,
         type: attr.type,
-        value: media |> Material.get_attribute_value(attr) |> public_value(),
+        value: filled_in_value(media, attr),
         position: position
       }
     end)
-    |> Enum.reject(&(&1.value in [nil, "", []]))
+    |> Enum.reject(&is_nil(&1.value))
   end
+
+  defp filled_in_value(media, attr) do
+    value = media |> Material.get_attribute_value(attr) |> public_value()
+    if value in ["", []], do: nil, else: value
+  end
+
+  defp offered?(%Attribute{schema_field: :project_attributes}), do: true
+  defp offered?(%Attribute{name: name}), do: name in Settings.core_fields()
 
   defp picked?(%Attribute{schema_field: :project_attributes, name: id}, settings),
     do: id in settings.custom_field_ids
