@@ -4,7 +4,6 @@
 # It also computes perceptual hashes of the extracted media.
 
 import json
-from timeout import timeout
 import mimetypes
 import os
 import re
@@ -14,18 +13,31 @@ import subprocess
 import sys
 from time import sleep
 from typing import Optional
-import psutil
 from loguru import logger
 import unicodecsv as csv
 from perception import hashers
 import click
 import tempfile
+from ipaddress import ip_address
+from urllib.parse import urlparse
 import requests
 import hashlib
 from selenium import webdriver
+from selenium.common.exceptions import TimeoutException
 from selenium.webdriver.chrome.options import Options as ChromeOptions
 from selenium.webdriver.chrome.service import Service as ChromiumService
 from selenium.webdriver.common.print_page_options import PrintOptions
+from steps import adopt_orphans, kill_descendants, run_step
+
+# How long each step may take, in seconds. `Platform.Workers.Archiver` stops us after 12 minutes, so these
+# must add up to less than that.
+DOWNLOAD_TIMEOUT = 120
+SELENIUM_TIMEOUT = 120
+AUTO_ARCHIVER_TIMEOUT = 300
+HASHING_TIMEOUT = 120
+
+# How long to wait for a page to load. After that, we capture whatever is there.
+PAGE_LOAD_TIMEOUT = 45
 
 # From https://github.com/bellingcat/auto-archiver/blob/dockerize/src/auto_archiver/utils/url.py#L3
 is_telegram_private = re.compile(r"https:\/\/t\.me(\/c)\/(.+)\/(\d+)")
@@ -38,30 +50,41 @@ def is_likely_authwalled(url: str) -> bool:
     return any(regex.match(url) for regex in authwall_regexes)
 
 
+def is_public_host(url: str) -> bool:
+    """Returns whether the URL's host is something other than this machine or a private address. The
+    auto-archiver has the same rule."""
+    host = urlparse(url).hostname
+    try:
+        return ip_address(host).is_global
+    except ValueError:
+        return bool(host) and host != "localhost"
+
+
 def compute_checksum(path: str) -> str:
     """Computes the SHA256 checksum of the file at the given path."""
     with open(path, "rb") as infile:
         return hashlib.sha256(infile.read()).hexdigest()
 
 
-def maybe_download_file(url: str) -> Optional[str]:
-    """Downloads the file at the given URL to a tempfile."""
+def maybe_download_file(report, url: str) -> None:
+    """Downloads the file at the given URL to a tempfile, and reports its name. Reports nothing for web pages."""
 
     resp = requests.get(url, allow_redirects=True, timeout=10)
     if resp.status_code != 200:
-        return None
+        return
 
     content_type = resp.headers.get("content-type")
 
     if content_type is None or content_type.startswith("text/html"):
-        return None
+        return
 
     suffix = mimetypes.guess_extension(content_type) or ".bin"
 
     output = f"file{suffix}"
     with open(output, "wb") as outfile:
         outfile.write(resp.content)
-        return output
+
+    report(output)
 
 
 def find_json_objects(s):
@@ -81,160 +104,127 @@ def find_json_objects(s):
     return json_objects
 
 
-def archive_page_using_selenium(url: str) -> dict:
-    """Archives the given URL using Selenium."""
+def archive_page_using_selenium(report, url: str) -> None:
+    """Archives the given URL using Selenium. Reports what we have after each capture, since long pages can
+    fail to print or to fit in a screenshot."""
+
+    # Setup driver
+    options = ChromeOptions()
+
+    # At a glance, disabling "sandboxing" sounds scary. But don't worry (too much). This is a
+    # requirement since we're running Chromium within a Docker container; to get Chromium
+    # sandboxing to work, we'd need to change the seccomp policy that the Docker container is
+    # running under. We have some protections in place to mitigate some of the fallout of an
+    # attacker finding a Chromium exploit and using it on us (e.g., cleaning the environment
+    # to remove sensitive variables), but this is — to an extent — an acceptable risk
+    # (given the complexity tradeoff).
+    options.add_argument("--no-sandbox")
+    options.add_argument("--disable-gpu")
+    options.add_argument("--disable-dev-shm-usage")
+    options.add_argument("--headless")
+    options.binary_location = '/usr/bin/chromium'
+    
+    # Set up the Service object with the path to chromedriver
+    service = ChromiumService('/usr/bin/chromedriver')
+
+    # Initialize the Chrome WebDriver
+    driver = webdriver.Chrome(service=service, options=options)
+    driver.set_window_size(1600, 1200)
+    driver.set_page_load_timeout(PAGE_LOAD_TIMEOUT)
+
+    # Load the page
+    try:
+        driver.get(url)
+    except TimeoutException:
+        logger.warning("The page is still loading; capturing it as it is")
+    driver.implicitly_wait(5)
+
+    # Wait for a bit
+    sleep(5)
+
+    # If there is an element with `aria-label="Close"` and `role="button"`, click it
+    try:
+        close_button = driver.find_element(
+            "xpath", '//*[@aria-label="Close" and @role="button"]'
+        )
+        close_button.click()
+        sleep(1)
+    except Exception:
+        logger.debug("No close button found")
+
+    # Press the escape key, just in case
+    driver.find_element("tag name", "body").send_keys("\ue00c")
+    sleep(1)
+
+    # Save page data
+    title = driver.title
+    body_text = driver.find_element("tag name", "body").text
+
+    driver.get_screenshot_as_file("viewport.png")
+
+    result = dict(
+        data=dict(title=title, text=body_text),
+        screenshots=[dict(file="viewport.png", kind="viewport")],
+        pdf=None,
+    )
+    report(result)
+
+    # Get a full page screenshot
+    driver.execute_script("window.scrollTo(0, 0);")
+    total_width = driver.execute_script("return document.body.offsetWidth")
+    total_height = driver.execute_script("return document.body.parentNode.scrollHeight")
 
     try:
-        # Setup driver
-        options = ChromeOptions()
-
-        # At a glance, disabling "sandboxing" sounds scary. But don't worry (too much). This is a
-        # requirement since we're running Chromium within a Docker container; to get Chromium
-        # sandboxing to work, we'd need to change the seccomp policy that the Docker container is
-        # running under. We have some protections in place to mitigate some of the fallout of an
-        # attacker finding a Chromium exploit and using it on us (e.g., cleaning the environment
-        # to remove sensitive variables), but this is — to an extent — an acceptable risk
-        # (given the complexity tradeoff).
-        options.add_argument("--no-sandbox")
-        options.add_argument("--disable-gpu")
-        options.add_argument("--disable-dev-shm-usage")
-        options.add_argument("--headless")
-        options.binary_location = '/usr/bin/chromium'
-        
-        # Set up the Service object with the path to chromedriver
-        service = ChromiumService('/usr/bin/chromedriver')
-
-        # Initialize the Chrome WebDriver
-        driver = webdriver.Chrome(service=service, options=options)
-        driver.set_window_size(1600, 1200)
-
-        # Load the page
-        driver.get(url)
-        driver.implicitly_wait(5)
-
-        # Wait for a bit
-        sleep(5)
-
-        # If there is an element with `aria-label="Close"` and `role="button"`, click it
-        try:
-            close_button = driver.find_element(
-                "xpath", '//*[@aria-label="Close" and @role="button"]'
-            )
-            close_button.click()
-            sleep(1)
-        except:
-            logger.debug("No close button found")
-
-        # Press the escape key, just in case
-        driver.find_element("tag name", "body").send_keys("\ue00c")
-        sleep(1)
-
-        # Save page data
-        title = driver.title
-        body_text = driver.find_element("tag name", "body").text
-
-        driver.get_screenshot_as_file("viewport.png")
-
-        # Get a full page screenshot
-        driver.execute_script("window.scrollTo(0, 0);")
-        total_width = driver.execute_script("return document.body.offsetWidth")
-        total_height = driver.execute_script(
-            "return document.body.parentNode.scrollHeight"
-        )
-
         driver.set_window_size(total_width, total_height)
-        driver.save_screenshot("fullpage.png")
-
-        # Get a PDF
-        print_options = PrintOptions()
-        print_options.page_height = total_height / 20
-        print_options.page_width = total_width / 50
-        pdf_base64 = driver.print_page(print_options=print_options)
-        with open("page.pdf", "wb") as outfile:
-            outfile.write(base64.b64decode(pdf_base64))
-
-        return dict(
-            success=True,
-            data=dict(title=title, text=body_text),
-            screenshots=[
-                dict(file="viewport.png", kind="viewport"),
-                dict(file="fullpage.png", kind="fullpage"),
-            ],
-            pdf="page.pdf",
-        )
-    except TimeoutError as e:
-        raise e
+        if not driver.save_screenshot("fullpage.png"):
+            raise RuntimeError("could not write the screenshot")
+        result["screenshots"].append(dict(file="fullpage.png", kind="fullpage"))
+        report(result)
     except Exception as e:
-        logger.exception(f"Failed to archive page: {e}")
-        return dict(success=False)
-    finally:
-        driver.quit()
+        logger.error(f"Failed to take a full page screenshot: {e}")
+
+    # Get a PDF
+    print_options = PrintOptions()
+    print_options.page_height = total_height / 20
+    print_options.page_width = total_width / 50
+    pdf_base64 = driver.print_page(print_options=print_options)
+    with open("page.pdf", "wb") as outfile:
+        outfile.write(base64.b64decode(pdf_base64))
+    result["pdf"] = "page.pdf"
+    report(result)
 
 
-def archive_using_auto_archiver(
-    url: str, config: str = "auto_archiver_config.yaml"
-) -> dict:
+def archive_using_auto_archiver(report, url: str, config: str) -> None:
     """Archives the given URL using the Bellingcat auto-archiver."""
-
-    if os.path.exists("auto_archiver"):
-        raise RuntimeError("auto_archiver folder already exists")
 
     if not os.path.exists(config):
         raise RuntimeError("auto archiver config not found")
 
-    if os.path.exists("db.csv"):
-        os.remove("db.csv")
-
     os.mkdir("auto_archiver")
 
-    try:
-        # Run the command in a subprocess
-        result = subprocess.run(
-            [
-                "auto-archiver",
-                "--config",
-                config,
-                f"--cli_feeder.urls={url}",
-            ],
-            timeout=60 * 60,
-            capture_output=False,
-        )  # NOTE: URL is UNTRUSTED. Do NOT put it in a shell command.
-    except subprocess.TimeoutExpired:
-        logger.warning("Auto archive timed out")
-        return dict(success=False)
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "run_auto_archiver.py")
+    subprocess.run(
+        [
+            sys.executable,
+            script,
+            "--config",
+            config,
+            f"--cli_feeder.urls={url}",
+        ],
+        check=True,
+    )  # NOTE: URL is UNTRUSTED. Do NOT put it in a shell command.
 
-    if result.returncode != 0:
-        logger.warning("Auto archive failed")
-        return dict(success=False)
+    # Find all the output files
+    files = [os.path.join("auto_archiver", p) for p in os.listdir("auto_archiver")]
+    if files:
+        report(dict(metadata=[], files=files))
 
-    # Read the database
+    # Read the metadata from the database. It doesn't exist if auto-archiver hit an unexpected error.
     with open("db.csv", "rb") as infile:
         reader = csv.DictReader(infile)
         data = list(reader)[0].get("metadata")
 
-    # Parse the JSON
-    objects = find_json_objects(data)
-
-    # Find all the output files
-    files = [os.path.join("auto_archiver", p) for p in os.listdir("auto_archiver")]
-
-    return dict(success=True, metadata=objects, files=files)
-
-def terminate_chrome_processes():
-    terminated_processes = []
-    for proc in psutil.process_iter(['name']):
-        try:
-            # Check if the process name contains any of the target names
-            if any(name in proc.name().lower() for name in ['chromium', 'chrome', 'chrome_crashpad']):
-                proc.terminate()
-                terminated_processes.append(proc.name())
-        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
-            pass
-    
-    # Wait for the processes to actually terminate
-    psutil.wait_procs([proc for proc in psutil.process_iter() if proc.name() in terminated_processes], timeout=3)
-    
-    return terminated_processes
+    report(dict(metadata=find_json_objects(data), files=files))
 
 
 def generate_perceptual_hashes(path: str) -> dict:
@@ -257,18 +247,56 @@ def generate_perceptual_hashes(path: str) -> dict:
     return []
 
 
-def analyze_artifact(
-    path: str, perceptually_hash: bool = True, kind: str = "file"
-) -> dict:
-    return dict(
-        kind=kind,
-        file=os.path.basename(path),
-        sha256=compute_checksum(path),
-        perceptual_hashes=generate_perceptual_hashes(path) if perceptually_hash else [],
-    )
+def hash_files(report, paths: list) -> None:
+    """Reports the perceptual hashes of the given files, by path."""
+
+    hashes = {}
+    for path in paths:
+        hashes[path] = generate_perceptual_hashes(path)
+        report(hashes)
 
 
-@timeout(60 * 3)
+class Archive:
+    """The output folder. Everything in it is usable at any time, even if we're stopped halfway."""
+
+    def __init__(self, out: str, url: Optional[str]):
+        self.out = out
+        self.artifacts = []
+        self.metadata = dict(
+            page_info=None,
+            content_info=None,
+            crawl_successful=None if url is None else False,
+            auto_archive_successful=None if url is None else False,
+            is_likely_authwalled=url is not None and is_likely_authwalled(url),
+        )
+
+    def add(self, path: str, kind: str) -> None:
+        name = os.path.basename(path)
+        destination = os.path.join(self.out, name)
+        if os.path.abspath(path) != destination:
+            shutil.copyfile(path, destination)
+        self.artifacts.append(
+            dict(kind=kind, file=name, sha256=compute_checksum(destination), perceptual_hashes=[])
+        )
+
+    def save(self) -> None:
+        path = os.path.join(self.out, "metadata.json")
+        with open(path + ".tmp", "w") as outfile:
+            json.dump(dict(artifacts=self.artifacts, **self.metadata), outfile)
+        os.replace(path + ".tmp", path)
+
+    def add_perceptual_hashes(self) -> None:
+        # We don't hash screenshots and PDFs
+        artifacts = {
+            os.path.join(self.out, a["file"]): a
+            for a in self.artifacts
+            if a["kind"] in ("file", "media", "direct_file")
+        }
+        hashes = run_step("perceptual hashes", HASHING_TIMEOUT, hash_files, list(artifacts))
+        for path, value in (hashes or {}).items():
+            artifacts[path]["perceptual_hashes"] = value
+
+
 @click.command()
 @click.option("--url", type=str)
 @click.option("--file", type=click.Path())
@@ -277,129 +305,78 @@ def analyze_artifact(
 def run(url, file, out, auto_archiver_config):
     """Archive the given URL."""
 
+    if url is not None and not is_public_host(url):
+        raise click.BadParameter("this address isn't public", param_hint="--url")
+
     if out is None:
         out = os.path.join(os.getcwd(), "out")
         logger.info(f"Output directory not specified, using {out}")
 
     # Make sure the paths are absolute, since we'll be changing directories
-    if auto_archiver_config:
-        auto_archiver_config = os.path.abspath(auto_archiver_config)
-
+    auto_archiver_config = os.path.abspath(auto_archiver_config or "auto_archiver_config.yaml")
     out = os.path.abspath(out)
+    if file is not None:
+        file = os.path.abspath(file)
 
-    if not os.path.exists(out):
-        os.mkdir(out)
+    os.makedirs(out, exist_ok=True)
+
+    adopt_orphans()
 
     try:
-        with tempfile.TemporaryDirectory() as t:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
             os.chdir(t)
+            # So that whatever Chrome and others leave behind is deleted too
+            os.environ["TMPDIR"] = t
+            archive = Archive(out, url)
 
-            artifacts = []
-            selenium_archive = {}
-            auto_archiver_archive = {}
-
-            # try:
             # First, archive the file, if given
             if file is not None:
                 logger.info("Archiving the file...")
-                if os.path.join(out, os.path.basename(file)) != file:
-                    shutil.copyfile(
-                        file,
-                        os.path.join(out, os.path.basename(file)),
-                    )
-                artifacts.append(
-                    analyze_artifact(file, perceptually_hash=True, kind="file")
-                )
+                archive.add(file, kind="file")
+                archive.save()
 
             # Then, archive the URL, if given
             if url is not None:
-                # Archive the file directly, if possible/needed
-                logger.info("Archiving the data directly...")
-                direct_archive = maybe_download_file(url)
-                if direct_archive is None:
-                    logger.info("No direct archive available/necessary for this URL")
-                else:
-                    logger.info(
-                        "Direct archive available/necessary for this URL (is not HTML)"
-                    )
-
-                # Archive the page using Selenium
                 logger.info("Archiving the page using Selenium...")
-                selenium_archive = archive_page_using_selenium(url)
+                page = run_step("Selenium", SELENIUM_TIMEOUT, archive_page_using_selenium, url)
+                if page is not None:
+                    for screenshot in page["screenshots"]:
+                        archive.add(screenshot["file"], kind=screenshot["kind"])
+                    if page["pdf"] is not None:
+                        archive.add(page["pdf"], kind="pdf")
+                    archive.metadata.update(page_info=page["data"], crawl_successful=True)
+                archive.save()
 
-                # Archive the page using the Bellingcat auto-archiver
                 logger.info("Archiving the page using the Bellingcat auto-archiver...")
-                auto_archiver_archive = archive_using_auto_archiver(
-                    url, config=auto_archiver_config
+                media = run_step(
+                    "auto-archiver",
+                    AUTO_ARCHIVER_TIMEOUT,
+                    archive_using_auto_archiver,
+                    url,
+                    auto_archiver_config,
                 )
-
-                # Merge all the artifacts into a nice output folder
-                logger.info("Finalizing screenshots and page pdf...")
-
-                if selenium_archive["success"]:
-                    for screenshot in selenium_archive["screenshots"]:
-                        shutil.copyfile(
-                            screenshot["file"],
-                            os.path.join(out, os.path.basename(screenshot["file"])),
-                        )
-                        artifacts.append(
-                            analyze_artifact(
-                                screenshot["file"],
-                                perceptually_hash=False,
-                                kind=screenshot["kind"],
-                            )
-                        )
-
-                    shutil.copyfile(
-                        selenium_archive["pdf"],
-                        os.path.join(out, "page.pdf"),
+                if media is not None:
+                    for path in media["files"]:
+                        archive.add(path, kind="media")
+                    archive.metadata.update(
+                        content_info=media["metadata"], auto_archive_successful=True
                     )
-                    artifacts.append(
-                        analyze_artifact(
-                            selenium_archive["pdf"], perceptually_hash=False, kind="pdf"
-                        )
-                    )
+                archive.save()
 
-                logger.info("Finalizing auto archiver files...")
+                # Archive the file directly, if the URL isn't a web page
+                logger.info("Archiving the data directly...")
+                direct = run_step("direct download", DOWNLOAD_TIMEOUT, maybe_download_file, url)
+                if direct is not None:
+                    archive.add(direct, kind="direct_file")
+                archive.save()
 
-                if auto_archiver_archive["success"]:
-                    for file in auto_archiver_archive["files"]:
-                        path = os.path.basename(file)
-                        shutil.copyfile(
-                            file,
-                            os.path.join(out, path),
-                        )
-                        artifacts.append(analyze_artifact(file, kind="media"))
-
-                logger.info("Finalizing direct archive (if applicable)...")
-
-                if direct_archive is not None:
-                    path = os.path.basename(direct_archive)
-                    shutil.copyfile(
-                        direct_archive,
-                        os.path.join(out, path),
-                    )
-                    artifacts.append(analyze_artifact(direct_archive, kind="direct_file"))
-
-            # Write the metadata
-            with open(os.path.join(out, "metadata.json"), "w") as outfile:
-                json.dump(
-                    dict(
-                        page_info=selenium_archive.get("data"),
-                        artifacts=artifacts,
-                        content_info=auto_archiver_archive.get("metadata"),
-                        crawl_successful=selenium_archive.get("success"),
-                        auto_archive_successful=auto_archiver_archive.get("success"),
-                        is_likely_authwalled=is_likely_authwalled(url)
-                        if url is not None
-                        else False,
-                    ),
-                    outfile,
-                )
+            logger.info("Generating perceptual hashes...")
+            archive.add_perceptual_hashes()
+            archive.save()
 
             logger.success("Processing complete")
     finally:
-        terminate_chrome_processes()        
+        kill_descendants()
 
 
 if __name__ == "__main__":

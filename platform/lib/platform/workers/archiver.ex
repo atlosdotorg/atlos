@@ -11,6 +11,9 @@ defmodule Platform.Workers.Archiver do
     queue: :media_archival,
     priority: 3
 
+  # Must be longer than the time limits in `archive.py` combined
+  @script_timeout_seconds 12 * 60
+
   defp download_file(from_url, into_file) do
     {_, 0} =
       System.cmd(
@@ -23,6 +26,60 @@ defmodule Platform.Workers.Archiver do
         ],
         into: IO.stream()
       )
+  end
+
+  # Runs `archive.py`, and returns the metadata it wrote. It limits how long each of its steps takes, and
+  # saves its results after each one. In case it gets stuck anyway, `timeout` kills it and the processes it
+  # started, and we use whatever it saved until then.
+  defp run_archive_script(out_dir, args) do
+    metadata_file = Path.join(out_dir, "metadata.json")
+    File.rm(metadata_file)
+
+    {_, status} =
+      System.cmd(
+        "env",
+        [
+          "-i",
+          "HOME=#{System.get_env("HOME")}",
+          "PATH=#{System.get_env("PATH")}",
+          "USER=#{System.get_env("USER")}",
+          "LANG=#{System.get_env("LANG")}",
+          "LC_CTYPE=#{System.get_env("LANG")}",
+          "timeout",
+          "--kill-after=10",
+          "#{@script_timeout_seconds}",
+          "poetry",
+          "run",
+          "python",
+          "archive.py",
+          "--out",
+          out_dir,
+          "--auto-archiver-config",
+          "auto_archiver_config.yaml"
+        ] ++ args,
+        cd: System.get_env("UTILS_DIR", "utils")
+      )
+
+    case File.read(metadata_file) do
+      {:ok, contents} ->
+        if status != 0 do
+          Logger.warning("The archive script exited with status #{status}; using what it saved.")
+        end
+
+        Jason.decode!(contents)
+
+      {:error, _} ->
+        raise "The archive script exited with status #{status} without saving anything"
+    end
+  end
+
+  # We can't make thumbnails of some files, such as damaged images and videos of less than a second. That
+  # shouldn't keep us from storing the file itself.
+  defp store_artifact(path, id) do
+    with {:error, error} <- Uploads.MediaVersionArtifact.store({path, %{id: id}}) do
+      Logger.warning("Storing #{id} without a thumbnail, because of: #{inspect(error)}")
+      Uploads.MediaVersionArtifact.store({path, %{id: id, skip_thumbnail: true}})
+    end
   end
 
   @impl Oban.Worker
@@ -53,37 +110,11 @@ defmodule Platform.Workers.Archiver do
 
           # Archive the page, and download the media from it
           temp_dir = Temp.mkdir!()
-          utils_dir = System.get_env("UTILS_DIR", "utils")
 
           # Download the media data
           case version.upload_type do
             :direct ->
-              {_, 0} =
-                System.cmd(
-                  "env",
-                  [
-                    "-i",
-                    "HOME=#{System.get_env("HOME")}",
-                    "PATH=#{System.get_env("PATH")}",
-                    "USER=#{System.get_env("USER")}",
-                    "LANG=#{System.get_env("LANG")}",
-                    "LC_CTYPE=#{System.get_env("LANG")}",
-                    "poetry",
-                    "run",
-                    "python",
-                    "archive.py",
-                    "--out",
-                    temp_dir,
-                    "--auto-archiver-config",
-                    "auto_archiver_config.yaml",
-                    "--url",
-                    version.source_url
-                  ],
-                  cd: utils_dir
-                )
-
-              metadata_file = Path.join(temp_dir, "metadata.json")
-              metadata = File.read!(metadata_file) |> Jason.decode!()
+              metadata = run_archive_script(temp_dir, ["--url", version.source_url])
 
               # Upload the artifacts
               artifacts =
@@ -91,7 +122,7 @@ defmodule Platform.Workers.Archiver do
                   id = Ecto.UUID.generate()
                   loc = Path.join(temp_dir, artifact["file"])
 
-                  {:ok, remote_path} = Uploads.MediaVersionArtifact.store({loc, %{id: id}})
+                  {:ok, remote_path} = store_artifact(loc, id)
 
                   %{size: size} = File.stat!(loc)
 
@@ -128,9 +159,9 @@ defmodule Platform.Workers.Archiver do
                       is_likely_authwalled: Map.get(metadata, "is_likely_authwalled", false)
                     })
 
-                  # Update the media version
+                  # Update the media version. If we got nothing, the `rescue` below sets its status.
                   version_map = %{
-                    status: :complete,
+                    status: if(Enum.empty?(artifacts), do: version.status, else: :complete),
                     # Append the artifacts; some may already exist
                     artifacts:
                       Enum.map(version.artifacts || [], &Map.from_struct(&1)) ++ artifacts,
@@ -141,6 +172,10 @@ defmodule Platform.Workers.Archiver do
 
                   version
                 end)
+
+              if Enum.empty?(artifacts) do
+                raise "Nothing could be archived"
+              end
 
               version
 
@@ -155,34 +190,9 @@ defmodule Platform.Workers.Archiver do
                     file_out_loc
                   )
 
-                  {_, 0} =
-                    System.cmd(
-                      "env",
-                      [
-                        "-i",
-                        "HOME=#{System.get_env("HOME")}",
-                        "PATH=#{System.get_env("PATH")}",
-                        "USER=#{System.get_env("USER")}",
-                        "LANG=#{System.get_env("LANG")}",
-                        "LC_CTYPE=#{System.get_env("LANG")}",
-                        "poetry",
-                        "run",
-                        "python",
-                        "archive.py",
-                        "--out",
-                        temp_dir,
-                        "--auto-archiver-config",
-                        "auto_archiver_config.yaml",
-                        "--file",
-                        file_out_loc
-                      ],
-                      cd: utils_dir
-                    )
+                  metadata = run_archive_script(temp_dir, ["--file", file_out_loc])
 
                   %{size: size} = File.stat!(file_out_loc)
-
-                  metadata_file = Path.join(temp_dir, "metadata.json")
-                  metadata = File.read!(metadata_file) |> Jason.decode!()
 
                   data =
                     Map.get(metadata, "artifacts", [])

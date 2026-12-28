@@ -71,6 +71,8 @@ defmodule Platform.Uploads.MediaVersionArtifact do
 
   @versions [:original, :thumbnail]
 
+  def transform(:thumbnail, {_, %{skip_thumbnail: true}}), do: :skip
+
   def transform(:thumbnail, {file, _}) do
     mime = MIME.from_path(file.file_name)
 
