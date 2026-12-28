@@ -72,8 +72,9 @@ defmodule PlatformWeb.ProjectsLive.Show do
   defp assign_exports(socket) do
     exports =
       if socket.assigns.live_action == :edit,
-        do: Exports.list_recent_exports(socket.assigns.current_user, socket.assigns.project.id),
-        else: []
+        do:
+          Exports.current_project_exports(socket.assigns.current_user, socket.assigns.project.id),
+        else: %{}
 
     assign(socket, :exports, exports)
   end
@@ -90,7 +91,17 @@ defmodule PlatformWeb.ProjectsLive.Show do
   end
 
   def handle_info({:export_updated, export}, socket) do
-    {:noreply, socket |> handle_export_update(export) |> assign_exports()}
+    {:noreply,
+     socket |> tell_if_failed(export) |> handle_export_update(export) |> assign_exports()}
+  end
+
+  # If the user came back to this page, it isn't waiting for the export, but still shows its progress
+  defp tell_if_failed(socket, export) do
+    shown? = Enum.any?(socket.assigns.exports, fn {_type, shown} -> shown.id == export.id end)
+
+    if export.status == :failed and shown?,
+      do: put_flash(socket, :error, "We couldn't prepare your export. Please try again."),
+      else: socket
   end
 
   def render(assigns) do
