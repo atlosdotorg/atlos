@@ -83,5 +83,7 @@ To view a user's activity graph,
 
 The activity graph shows a user's activity day-to-day; hover over a block to view a user's activity on a specific day. Atlos counts each edit, comment, and creation of an incident as one unit of activity. 
 
+To compare people, or to see when someone was last active, use the [usage page](../usage/).
+
 ![A user's activity graph.](activity.png)
 <p style="text-align: center; margin: 0px; color: grey; font-size:12px;"><i>Activity graphs show users' participation over time.</i></p>
