@@ -2482,6 +2482,8 @@ defmodule PlatformWeb.Components do
         View Options
       </button>
       <div x-show="open" x-transition x-ref="form">
+        <%!-- On reconnect, LiveView would push the raw phx-change value as the event name, which crashes
+        the view when it is a JS command. The search is already in the URL, so skip form recovery. --%>
         <.form
           :let={f}
           as={:search}
@@ -2489,6 +2491,7 @@ defmodule PlatformWeb.Components do
           id="search-form"
           phx-change={JS.push("validate") |> JS.dispatch("atlos:updating", to: "body")}
           phx-submit={JS.push("save") |> JS.dispatch("atlos:updating", to: "body")}
+          phx-auto-recover="ignore"
           data-no-warn="true"
           class="w-full"
         >
