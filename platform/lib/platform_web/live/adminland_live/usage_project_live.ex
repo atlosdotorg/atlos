@@ -15,38 +15,45 @@ defmodule PlatformWeb.AdminlandLive.UsageProjectLive do
 
   def update(assigns, socket) do
     project = Projects.get_project!(assigns.params["id"])
+    socket = socket |> assign(assigns) |> assign(:project, project)
 
+    if connected?(socket), do: {:ok, load(socket)}, else: {:ok, assign(socket, :state, nil)}
+  end
+
+  defp load(%{assigns: %{params: params, project: project}} = socket) do
     # The rest of the URL's state is for the main usage page
     state =
-      UsageState.parse(Map.take(assigns.params, ~w(range from to api)))
+      UsageState.parse(Map.take(params, ~w(range from to api)))
       |> UsageState.change(filters: %{project: [project.id]})
 
     query = UsageState.to_query(state)
-    summary = Statistics.summary(query)
+    %{metrics: summary, rows: rows} = Statistics.answer(query)
 
     {_rows, series, _colors} =
-      query
-      |> Statistics.breakdown()
+      rows
       |> Enum.sort_by(&{-&1.current, &1.key})
       |> Enum.map(&Map.put(&1, :label, activity_label(&1.key)))
       |> paint(:activity, %{})
 
-    {:ok,
-     socket
-     |> assign(assigns)
-     |> assign(:state, state)
-     |> assign(:project, project)
-     |> assign(:summary, summary)
-     |> assign(:series, series)
-     |> assign(:chart, chart_data(query, series, summary.contributions))
-     |> assign(:unit, bucket_noun(Query.window(query).bucket_days))
-     |> assign(:members, Statistics.project_members(project.id, query))
-     |> assign(:status_overview, Material.status_overview_statistics(project_id: project.id))}
+    socket
+    |> assign(:state, state)
+    |> assign(:summary, summary)
+    |> assign(:series, series)
+    |> assign(:chart, chart_data(query, series, summary.contributions))
+    |> assign(:unit, bucket_noun(Query.window(query).bucket_days))
+    |> assign(:members, Statistics.project_members(project.id, query))
+    |> assign(:status_overview, Material.status_overview_statistics(project_id: project.id))
   end
 
   def handle_event("dates", params, socket) do
     path = &UsageState.project_path(&1, socket.assigns.project.id)
     {:noreply, push_dates(socket, params, path)}
+  end
+
+  def render(%{state: nil} = assigns) do
+    ~H"""
+    <div><.loading /></div>
+    """
   end
 
   def render(assigns) do

@@ -205,7 +205,7 @@ defmodule PlatformWeb.AdminlandLive.UsageState do
   split by whatever is most useful to see next. Returns nil when there is
   nothing further to see.
 
-  The key is one from `Platform.Statistics.breakdown/1`, except that people are
+  The key is one from `Platform.Statistics.answer/1`, except that people are
   identified by username.
   """
   def drill(%__MODULE__{split: :total}, _key), do: nil

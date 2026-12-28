@@ -63,14 +63,17 @@ defmodule PlatformWeb.AdminlandLive.UsageDashboardLive do
 
   def update(assigns, socket) do
     state = UsageState.parse(assigns.params)
+    socket = assign(socket, assigns)
 
-    {:ok,
-     socket
-     |> assign(assigns)
-     |> remember(state)
-     |> assign(:state, state)
-     |> update(:menu, &if(&1 == "views", do: nil, else: &1))
-     |> load()}
+    if connected?(socket), do: {:ok, show(socket, state)}, else: {:ok, socket}
+  end
+
+  defp show(socket, state) do
+    socket
+    |> remember(state)
+    |> assign(:state, state)
+    |> update(:menu, &if(&1 == "views", do: nil, else: &1))
+    |> load()
   end
 
   # Keep track of the questions that led here so that they can be undone.
@@ -92,10 +95,10 @@ defmodule PlatformWeb.AdminlandLive.UsageDashboardLive do
 
   defp load(%{assigns: %{state: state, colors: colors}} = socket) do
     query = UsageState.to_query(state)
-    summary = Statistics.summary(query)
+    %{metrics: summary, rows: rows} = Statistics.answer(query)
     total = summary[state.metric]
 
-    rows = query |> Statistics.breakdown() |> add_labels(state.split) |> sort(state)
+    rows = rows |> add_labels(state.split) |> sort(state)
     {rows, series, split_colors} = paint(rows, state.split, colors[state.split] || %{})
 
     rows = Enum.map(rows, &Map.put(&1, :drill, UsageState.drill(state, &1.id)))
@@ -414,6 +417,12 @@ defmodule PlatformWeb.AdminlandLive.UsageDashboardLive do
         </span>
       </span>
     </.link>
+    """
+  end
+
+  def render(%{state: nil} = assigns) do
+    ~H"""
+    <div><.loading /></div>
     """
   end
 

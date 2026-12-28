@@ -120,7 +120,7 @@ defmodule PlatformWeb.AdminlandLive.UsageComponents do
   The data that the `UsageChart` hook in usage_chart.js draws.
 
   - `series`: stacked in order from the bottom.
-  - `total`: the metric's entry from `Platform.Statistics.summary/1`.
+  - `total`: the metric's entry from `Platform.Statistics.answer/1`.
   - `parts`: for metrics that can't be stacked, the breakdown rows to overlay on
     the total when pointed at.
   """
@@ -279,6 +279,22 @@ defmodule PlatformWeb.AdminlandLive.UsageComponents do
         <span class="tabular-nums">from <%= Formatter.format_number(@metric.prior) %></span>
       </dd>
     </div>
+    """
+  end
+
+  @doc """
+  Shown in place of a page's numbers until it is connected.
+
+  Pages are rendered twice when first opened: once as HTML, and again when the
+  live view connects moments later. Counting is the slow part, so it waits.
+  """
+  def loading(assigns) do
+    ~H"""
+    <section role="status" aria-label="Loading usage" class="flex flex-col gap-5 animate-pulse">
+      <div class="h-10 w-96 max-w-full rounded-lg bg-neutral-200"></div>
+      <div class="h-32 rounded-lg bg-neutral-200"></div>
+      <div class="h-96 rounded-lg bg-neutral-200"></div>
+    </section>
     """
   end
 

@@ -56,6 +56,21 @@ defmodule PlatformWeb.AdminlandUsageTest do
     end
   end
 
+  test "waits to count until connected", %{conn: conn, admin: admin, project: project} do
+    for path <- ["", "/project/#{project.id}", "/user/#{admin.username}"] do
+      conn = get(conn, "/adminland/usage" <> path)
+      assert html_response(conn, 200) =~ "Loading usage"
+      {:ok, _view, html} = live(conn)
+      refute html =~ "Loading usage"
+    end
+  end
+
+  test "people and projects that don't exist aren't found", %{conn: conn} do
+    for path <- ["/project/#{Ecto.UUID.generate()}", "/user/nobody"] do
+      assert_error_sent(404, fn -> get(conn, "/adminland/usage" <> path) end)
+    end
+  end
+
   test "drills down by clicking rows, and undoes it", context do
     %{conn: conn, admin: admin, project: project} = context
     {:ok, view, _} = live(conn, "/adminland/usage")

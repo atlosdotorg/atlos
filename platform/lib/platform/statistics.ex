@@ -3,9 +3,9 @@ defmodule Platform.Statistics do
   Usage statistics for admins, computed from the `updates` table (the durable
   activity log) with grouped SQL queries.
 
-  The usage page is driven by a `Platform.Statistics.Query`: `summary/1`
-  returns its headline numbers and `breakdown/1` splits one of them. Both
-  count the same rows, so they always agree with each other.
+  The usage page is driven by a `Platform.Statistics.Query`, which `answer/1`
+  turns into headline numbers and a breakdown of one of them. Both are counted
+  from the same rows in a single pass, so they always agree with each other.
 
   Activity is counted as follows:
 
@@ -46,112 +46,50 @@ defmodule Platform.Statistics do
   end
 
   @doc """
-  The numbers for each metric over the query's dates and for the same length of
-  time before them, honoring its filters.
+  Answers a query. Returns a map with:
 
-  Returns a map from metric to `%{current:, prior:, buckets:, prior_buckets:}`,
-  where the bucket lists hold one count per `Query.window/2` bucket. The
-  `:active` totals count each person once, so they are not the sum of their
-  buckets. `:signups` is only included when it is the query's metric.
-  """
-  def summary(%Query{} = query) do
-    window = Query.window(query)
-    types = activity_types(query)
-
-    counted =
-      from(f in subquery(facts(query, window)),
-        select: %{
-          contributions: filter(count(), f.type in ^types),
-          edits: filter(count(), f.type == :update_attribute),
-          uploads: filter(count(), f.type == :upload_version),
-          comments: filter(count(), f.type == :comment),
-          incidents: filter(count(), f.type == :create),
-          active: filter(count(f.user_id, :distinct), f.type in ^types)
-        }
-      )
-
-    by_bucket =
-      from(f in counted,
-        group_by: [f.current, f.bucket],
-        select_merge: %{current: f.current, bucket: f.bucket}
-      )
-      |> Repo.all()
-
-    by_period =
-      from(f in counted, group_by: f.current, select_merge: %{current: f.current})
-      |> Repo.all()
-      |> Map.new(&{&1.current, &1})
-
-    metrics =
-      Map.new([:contributions, :edits, :uploads, :comments, :incidents, :active], fn metric ->
-        {metric,
-         %{
-           current: get_in(by_period, [true, metric]) || 0,
-           prior: get_in(by_period, [false, metric]) || 0,
-           buckets: fill(by_bucket, true, metric, window),
-           prior_buckets: fill(by_bucket, false, metric, window)
-         }}
-      end)
-
-    if query.metric == :signups,
-      do: Map.put(metrics, :signups, signups(query, window)),
-      else: metrics
-  end
-
-  @doc """
-  Splits the query's metric along its `split`, with one row per value that had
-  any activity in either period.
-
-  Returns a list of `%{key:, current:, prior:, buckets:}`. Keys are activity
-  names, project ids, user ids, roles, `"YYYY-MM"` sign-up months, or sources.
-  API activity has no person, role, or sign-up month, and is keyed `:api` in
-  those splits. `:none` stands for incidents outside any project, or people
-  who are not currently members of the project they contributed to.
+  - `metrics`: each metric's numbers over the query's dates and for the same
+    length of time before them, as `%{current:, prior:, buckets:,
+    prior_buckets:}`. The bucket lists hold one count per `Query.window/2`
+    bucket. The `:active` totals count each person once, so they are not the sum
+    of their buckets. `:signups` is only included when it is the query's metric.
+  - `rows`: the query's metric divided along its `split`, as a list of `%{key:,
+    current:, prior:, buckets:}` with one item per value that had any activity.
+    Keys are activity names, project ids, user ids, roles, `"YYYY-MM"` sign-up
+    months, or sources. API activity has no person, role, or sign-up month, and
+    is keyed `:api` in those splits. `:none` stands for incidents outside any
+    project, or people who are not currently members of the project they
+    contributed to.
 
   With the `:active` metric, someone who appears in several rows is counted in
   each of them, so the rows can add up to more than the total.
   """
-  def breakdown(%Query{split: :total}), do: []
-  def breakdown(%Query{metric: :signups}), do: []
-
-  def breakdown(%Query{} = query) do
+  def answer(%Query{} = query) do
     window = Query.window(query)
-    types = breakdown_types(query)
+    {by_key, overall} = query |> count(window) |> Enum.split_with(& &1.by_key)
 
-    facts =
-      from(f in subquery(facts(query, window)),
-        where: f.type in ^types,
-        group_by: [f.key, f.api, f.current],
-        select: %{key: f.key, api: f.api, current: f.current}
-      )
+    metrics =
+      Map.new([:contributions, :edits, :uploads, :comments, :incidents, :active], fn metric ->
+        {metric, numbers(overall, metric, window)}
+      end)
 
-    counted =
-      if query.metric == :active do
-        from(f in facts,
-          where: not is_nil(f.user_id),
-          select_merge: %{count: count(f.user_id, :distinct)}
-        )
-      else
-        from(f in facts, select_merge: %{count: count()})
-      end
+    if query.metric == :signups do
+      %{metrics: Map.put(metrics, :signups, signups(query, window)), rows: []}
+    else
+      rows =
+        by_key
+        |> Enum.group_by(&row_key(query.split, &1))
+        |> Enum.map(fn {key, counts} ->
+          counts
+          |> numbers(query.metric, window)
+          |> Map.delete(:prior_buckets)
+          |> Map.put(:key, key)
+        end)
+        # Other metrics had activity here, but not this one
+        |> Enum.reject(&(&1.current == 0 and &1.prior == 0))
 
-    # People can be active in many buckets, so their totals need their own query
-    by_bucket =
-      from(f in counted, group_by: f.bucket, select_merge: %{bucket: f.bucket}) |> Repo.all()
-
-    by_period = if query.metric == :active, do: Repo.all(counted), else: by_bucket
-
-    totals = Enum.group_by(by_period, &row_key(query.split, &1))
-    buckets = Enum.group_by(by_bucket, &row_key(query.split, &1))
-
-    Enum.map(totals, fn {key, rows} ->
-      %{
-        key: key,
-        current: sum_counts(rows, true),
-        prior: sum_counts(rows, false),
-        buckets: fill(buckets[key], true, :count, window)
-      }
-    end)
+      %{metrics: metrics, rows: rows}
+    end
   end
 
   @doc """
@@ -241,6 +179,84 @@ defmodule Platform.Statistics do
 
   # ---- Building blocks ----
 
+  # Reads the updates once and counts them in every way that the page needs: per
+  # period and per bucket, both overall and for each value of the split. Counts
+  # for a whole period have no bucket. They can't be added up from the buckets,
+  # since the same people may be active in several.
+  defp count(query, window) do
+    types = activity_types(query)
+
+    # Collapsing the updates first leaves far fewer rows to find distinct people in
+    collapsed =
+      from(f in subquery(facts(query, window)),
+        group_by: [f.current, f.bucket, f.type, f.user_id, f.key, f.api],
+        select: %{
+          current: f.current,
+          bucket: f.bucket,
+          type: f.type,
+          user_id: f.user_id,
+          key: f.key,
+          api: f.api,
+          updates: count()
+        }
+      )
+
+    from(c in subquery(collapsed),
+      select: %{
+        current: c.current,
+        bucket: c.bucket,
+        contributions: type(filter(sum(c.updates), c.type in ^types), :integer),
+        edits: type(filter(sum(c.updates), c.type == :update_attribute), :integer),
+        uploads: type(filter(sum(c.updates), c.type == :upload_version), :integer),
+        comments: type(filter(sum(c.updates), c.type == :comment), :integer),
+        incidents: type(filter(sum(c.updates), c.type == :create), :integer),
+        active: filter(count(c.user_id, :distinct), c.type in ^types)
+      }
+    )
+    |> group_counts(query)
+    |> Repo.all()
+  end
+
+  defp group_counts(counts, %Query{split: split, metric: metric})
+       when split == :total or metric == :signups do
+    from(c in counts,
+      group_by: fragment("grouping sets ((?, ?), (?))", c.current, c.bucket, c.current),
+      select_merge: %{by_key: false}
+    )
+  end
+
+  defp group_counts(counts, _query) do
+    from(c in counts,
+      group_by:
+        fragment(
+          "grouping sets ((?, ?), (?), (?, ?, ?, ?), (?, ?, ?))",
+          c.current,
+          c.bucket,
+          c.current,
+          c.current,
+          c.bucket,
+          c.key,
+          c.api,
+          c.current,
+          c.key,
+          c.api
+        ),
+      # The key can be null in its own right, so that wouldn't tell them apart
+      select_merge: %{by_key: fragment("grouping(?) = 0", c.key), key: c.key, api: c.api}
+    )
+  end
+
+  defp numbers(counts, metric, window) do
+    {totals, buckets} = Enum.split_with(counts, &is_nil(&1.bucket))
+
+    %{
+      current: sum_counts(totals, true, metric),
+      prior: sum_counts(totals, false, metric),
+      buckets: fill(buckets, true, metric, window),
+      prior_buckets: fill(buckets, false, metric, window)
+    }
+  end
+
   # One row per update in either period, with everything needed to count or group
   # it. Grouping happens outside of this subquery because Postgres does not
   # recognize a parameterized expression repeated in GROUP BY as the same one.
@@ -272,8 +288,16 @@ defmodule Platform.Statistics do
     |> filter_facts(query.filters)
   end
 
-  defp select_key(query, :activity),
-    do: select_merge(query, [update: u], %{key: u.type, api: false})
+  # Several types make up the "other" activity, and someone who did more than one
+  # of them is still one active person, so they need to share a key
+  defp select_key(query, :activity) do
+    others = Query.types(:other)
+
+    select_merge(query, [update: u], %{
+      key: fragment("case when ? then 'other' else ? end", u.type in ^others, u.type),
+      api: false
+    })
+  end
 
   defp select_key(query, :project),
     do: select_merge(query, [media: m], %{key: m.project_id, api: false})
@@ -354,8 +378,8 @@ defmodule Platform.Statistics do
       |> Repo.all()
 
     %{
-      current: sum_counts(rows, true),
-      prior: sum_counts(rows, false),
+      current: sum_counts(rows, true, :count),
+      prior: sum_counts(rows, false, :count),
       buckets: fill(rows, true, :count, window),
       prior_buckets: fill(rows, false, :count, window)
     }
@@ -399,29 +423,23 @@ defmodule Platform.Statistics do
 
   defp activity_types(_), do: Ecto.Enum.values(Update, :type)
 
-  defp breakdown_types(%Query{metric: metric} = query) when metric in [:contributions, :active],
-    do: activity_types(query)
-
-  defp breakdown_types(%Query{metric: metric}), do: Query.types(metric)
-
-  defp row_key(:activity, %{key: type}), do: Query.activity(type)
+  defp row_key(:activity, %{key: "other"}), do: :other
+  defp row_key(:activity, %{key: type}), do: type |> String.to_existing_atom() |> Query.activity()
   defp row_key(:source, %{api: api}), do: if(api, do: :api, else: :people)
   defp row_key(_split, %{api: true}), do: :api
   defp row_key(_split, %{key: nil}), do: :none
   defp row_key(_split, %{key: key}), do: key
 
-  defp sum_counts(rows, current),
-    do: rows |> Enum.filter(&(&1.current == current)) |> Enum.map(& &1.count) |> Enum.sum()
+  # Postgres sums nothing to null
+  defp sum_counts(counts, current, metric),
+    do:
+      for(%{current: ^current} = row <- counts, reduce: 0, do: (sum -> sum + (row[metric] || 0)))
 
-  defp fill(rows, current, field, window) do
-    counts =
-      (rows || [])
-      |> Enum.filter(&(&1.current == current))
-      |> Enum.reduce(%{}, fn row, acc ->
-        Map.update(acc, row.bucket, row[field], &(&1 + row[field]))
-      end)
+  defp fill(counts, current, metric, window) do
+    counts = for %{current: ^current} = row <- counts, do: {row.bucket, row[metric] || 0}
 
-    Enum.map(0..(window.buckets - 1), &Map.get(counts, &1, 0))
+    by_bucket = Map.new(counts)
+    Enum.map(0..(window.buckets - 1), &Map.get(by_bucket, &1, 0))
   end
 
   defp updates_with_project do

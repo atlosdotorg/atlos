@@ -4,7 +4,7 @@ defmodule Platform.Statistics.Query do
   narrowed to what. See `Platform.Statistics` for how it is answered.
 
   - `metric`: one of `metrics/0`.
-  - `split`: what `Platform.Statistics.breakdown/1` groups by; one of `splits/0`.
+  - `split`: what `Platform.Statistics.answer/1` divides it by; one of `splits/0`.
   - `from` and `to`: the first and last UTC dates to include.
   - `include_api`: whether updates made with API tokens count.
   - `filters`: a map from dimension to the list of values to keep. Dimensions

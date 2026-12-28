@@ -69,6 +69,9 @@ defmodule Platform.StatisticsTest do
     {project, media_fixture(%{project_id: project.id})}
   end
 
+  defp summary(query), do: Statistics.answer(query).metrics
+  defp breakdown(query), do: Statistics.answer(query).rows
+
   defp by_key(rows), do: Map.new(rows, &{&1.key, &1})
 
   describe "Query.window/2" do
@@ -92,7 +95,7 @@ defmodule Platform.StatisticsTest do
     end
   end
 
-  describe "summary/1" do
+  describe "answer/1 metrics" do
     test "counts each metric for the period and the one before" do
       user = user_fixture()
       other = user_fixture()
@@ -105,7 +108,7 @@ defmodule Platform.StatisticsTest do
       activity!(media, user, :update_attribute, 20)
       comment!(media, user, 40)
 
-      summary = Statistics.summary(query())
+      summary = summary(query())
 
       assert %{current: 4, prior: 1} = summary.contributions
       assert %{current: 2, prior: 0} = summary.comments
@@ -125,7 +128,7 @@ defmodule Platform.StatisticsTest do
       comment!(media, user, 13)
       comment!(media, user, 14)
 
-      %{contributions: contributions, active: active} = Statistics.summary(query())
+      %{contributions: contributions, active: active} = summary(query())
 
       assert contributions.buckets == [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2]
       assert contributions.prior_buckets == [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]
@@ -141,13 +144,13 @@ defmodule Platform.StatisticsTest do
       comment!(media, user)
       {:ok, _} = Updates.post_bot_comment(media, "Beep.")
 
-      summary = Statistics.summary(query(metric: :signups))
+      summary = summary(query(metric: :signups))
       assert summary.contributions.current == 1
       assert summary.active.current == 1
       assert summary.signups.current == Repo.aggregate(User, :count) - 1
 
       for split <- [:person, :role, :month, :source, :project, :activity] do
-        assert [%{current: 1}] = Statistics.breakdown(query(split: split))
+        assert [%{current: 1}] = breakdown(query(split: split))
       end
     end
 
@@ -159,10 +162,10 @@ defmodule Platform.StatisticsTest do
       comment!(media, user)
       comment!(media, token)
 
-      assert %{contributions: %{current: 2}, active: %{current: 1}} = Statistics.summary(query())
+      assert %{contributions: %{current: 2}, active: %{current: 1}} = summary(query())
 
       assert %{contributions: %{current: 1}, active: %{current: 1}} =
-               Statistics.summary(query(include_api: false))
+               summary(query(include_api: false))
     end
 
     test "counts sign-ups, narrowed by membership" do
@@ -171,10 +174,10 @@ defmodule Platform.StatisticsTest do
       earlier = user_fixture() |> backdate!(20)
       {project, _} = project_with_media(member, [{earlier, :viewer}])
 
-      assert %{signups: %{current: 2, prior: 1}} = Statistics.summary(query(metric: :signups))
+      assert %{signups: %{current: 2, prior: 1}} = summary(query(metric: :signups))
 
       signups = fn filters ->
-        %{signups: signups} = Statistics.summary(query(metric: :signups, filters: filters))
+        %{signups: signups} = summary(query(metric: :signups, filters: filters))
         {signups.current, signups.prior}
       end
 
@@ -184,7 +187,7 @@ defmodule Platform.StatisticsTest do
     end
   end
 
-  describe "breakdown/1" do
+  describe "answer/1 rows" do
     test "adds up to the summary for every split" do
       user = user_fixture()
       other = user_fixture() |> backdate!(100)
@@ -202,8 +205,8 @@ defmodule Platform.StatisticsTest do
       for metric <- [:contributions, :comments, :uploads],
           split <- [:activity, :project, :person, :role, :month, :source] do
         query = query(metric: metric, split: split)
-        total = Statistics.summary(query)[metric]
-        rows = Statistics.breakdown(query)
+        total = summary(query)[metric]
+        rows = breakdown(query)
 
         assert rows |> Enum.map(& &1.current) |> Enum.sum() == total.current
         assert rows |> Enum.map(& &1.prior) |> Enum.sum() == total.prior
@@ -223,7 +226,7 @@ defmodule Platform.StatisticsTest do
       comment!(media, token)
 
       keys = fn split ->
-        query(split: split) |> Statistics.breakdown() |> Map.new(&{&1.key, &1.current})
+        query(split: split) |> breakdown() |> Map.new(&{&1.key, &1.current})
       end
 
       month = Calendar.strftime(Date.add(Date.utc_today(), -400), "%Y-%m")
@@ -246,12 +249,11 @@ defmodule Platform.StatisticsTest do
       |> Projects.get_project_membership_by_user_and_project(project)
       |> Projects.delete_project_membership()
 
-      assert [%{key: :none, current: 1}] = Statistics.breakdown(query(split: :role))
+      assert [%{key: :none, current: 1}] = breakdown(query(split: :role))
 
-      assert [%{current: 1}] =
-               Statistics.breakdown(query(split: :person, filters: %{role: [:none]}))
+      assert [%{current: 1}] = breakdown(query(split: :person, filters: %{role: [:none]}))
 
-      assert [] = Statistics.breakdown(query(split: :person, filters: %{role: [:owner]}))
+      assert [] = breakdown(query(split: :person, filters: %{role: [:owner]}))
     end
 
     test "active people can be in several rows but count once in the total" do
@@ -264,12 +266,36 @@ defmodule Platform.StatisticsTest do
       comment!(other_media, user)
 
       query = query(metric: :active, split: :project)
-      rows = query |> Statistics.breakdown() |> by_key()
+      rows = query |> breakdown() |> by_key()
 
-      assert Statistics.summary(query).active.current == 1
+      assert summary(query).active.current == 1
       assert rows[project.id].current == 1
       assert Enum.sum(rows[project.id].buckets) == 2
       assert rows[other_project.id].current == 1
+    end
+
+    test "one person's various other changes make them one active person" do
+      user = user_fixture()
+      {_, media} = project_with_media(user)
+      activity!(media, user, :delete)
+      activity!(media, user, :undelete)
+      activity!(media, user, :change_project)
+
+      assert [%{key: :other, current: 3}] = breakdown(query(split: :activity))
+      assert [%{key: :other} = row] = breakdown(query(metric: :active, split: :activity))
+      assert row.current == 1
+      assert Enum.sum(row.buckets) == 1
+    end
+
+    test "leaves out values without any of the metric" do
+      user = user_fixture()
+      {project, media} = project_with_media(user)
+      {_, other_media} = project_with_media(user)
+      activity!(media, user, :upload_version)
+      comment!(other_media, user)
+
+      assert [%{key: key}] = breakdown(query(metric: :uploads, split: :project))
+      assert key == project.id
     end
 
     test "filters combine" do
@@ -285,8 +311,8 @@ defmodule Platform.StatisticsTest do
 
       count = fn filters ->
         query = query(split: :person, filters: filters)
-        total = Statistics.summary(query).contributions.current
-        assert total == Statistics.breakdown(query) |> Enum.map(& &1.current) |> Enum.sum()
+        total = summary(query).contributions.current
+        assert total == breakdown(query) |> Enum.map(& &1.current) |> Enum.sum()
         total
       end
 

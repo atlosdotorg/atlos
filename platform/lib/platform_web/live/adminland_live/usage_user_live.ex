@@ -23,45 +23,52 @@ defmodule PlatformWeb.AdminlandLive.UsageUserLive do
         user -> Repo.preload(user, invite_uses: [invite: :owner])
       end
 
+    socket = socket |> assign(assigns) |> assign(:user, user)
+    if connected?(socket), do: {:ok, load(socket)}, else: {:ok, assign(socket, :state, nil)}
+  end
+
+  defp load(%{assigns: %{params: params, user: user}} = socket) do
     state =
-      UsageState.parse(Map.take(assigns.params, ~w(range from to)))
+      UsageState.parse(Map.take(params, ~w(range from to)))
       |> UsageState.change(filters: %{person: [user.username]})
 
     query = UsageState.to_query(state)
-    summary = Statistics.summary(query)
+    %{metrics: summary, rows: rows} = Statistics.answer(query)
 
     {_rows, series, _colors} =
-      query
-      |> Statistics.breakdown()
+      rows
       |> Enum.sort_by(&{-&1.current, &1.key})
       |> Enum.map(&Map.put(&1, :label, activity_label(&1.key)))
       |> paint(:activity, %{})
 
-    {:ok,
-     socket
-     |> assign(assigns)
-     |> assign(:state, state)
-     |> assign(:user, user)
-     |> assign(:last_contributed_at, Statistics.last_contributed_at(user.id))
-     |> assign(:series, series)
-     |> assign(:chart, chart_data(query, series, summary.contributions))
-     |> assign(:unit, bucket_noun(Query.window(query).bucket_days))
-     |> assign(:project_rollups, Statistics.user_projects(user.id, query))
-     |> assign(:recent_updates, Updates.get_updates_by_user(user, limit: 15))
-     |> assign(
-       :api_tokens,
-       Repo.all(
-         from(t in Platform.API.APIToken,
-           where: t.creator_id == ^user.id,
-           order_by: [desc: t.inserted_at]
-         )
-       )
-     )}
+    socket
+    |> assign(:state, state)
+    |> assign(:last_contributed_at, Statistics.last_contributed_at(user.id))
+    |> assign(:series, series)
+    |> assign(:chart, chart_data(query, series, summary.contributions))
+    |> assign(:unit, bucket_noun(Query.window(query).bucket_days))
+    |> assign(:project_rollups, Statistics.user_projects(user.id, query))
+    |> assign(:recent_updates, Updates.get_updates_by_user(user, limit: 15))
+    |> assign(
+      :api_tokens,
+      Repo.all(
+        from(t in Platform.API.APIToken,
+          where: t.creator_id == ^user.id,
+          order_by: [desc: t.inserted_at]
+        )
+      )
+    )
   end
 
   def handle_event("dates", params, socket) do
     path = &UsageState.person_path(&1, socket.assigns.user.username)
     {:noreply, push_dates(socket, params, path)}
+  end
+
+  def render(%{state: nil} = assigns) do
+    ~H"""
+    <div><.loading /></div>
+    """
   end
 
   def render(assigns) do
