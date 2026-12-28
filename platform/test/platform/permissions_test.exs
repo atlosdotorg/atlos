@@ -83,6 +83,13 @@ defmodule Platform.PermissionsTest do
       refute Permissions.can_view_media?(context.user, context.media)
     end
 
+    test "can_publish_project?/2 is limited to owners", context do
+      assert Permissions.can_publish_project?(context.owner, context.project)
+      refute Permissions.can_publish_project?(context.manager, context.project)
+      refute Permissions.can_publish_project?(context.editor, context.project)
+      refute Permissions.can_publish_project?(context.user, context.project)
+    end
+
     test "can_edit_media?/2", context do
       assert Permissions.can_edit_media?(context.editor, context.media)
       refute Permissions.can_edit_media?(context.user, context.media)
