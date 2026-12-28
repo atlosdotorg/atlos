@@ -54,19 +54,6 @@ defmodule Platform.Material.Timeline do
   end
 
   @doc """
-  Numbers incidents within their day, starting from one. Expects incidents (or anything with an `id`
-  and `date`) in chronological order. Returns a map from ID to number.
-  """
-  def number_within_day(items) do
-    items
-    |> Enum.chunk_by(& &1.date)
-    |> Enum.flat_map(fn day ->
-      day |> Enum.with_index(1) |> Enum.map(fn {i, n} -> {i.id, n} end)
-    end)
-    |> Map.new()
-  end
-
-  @doc """
   Lays out the chart for the given counts (see `count_by_date/2`) and selected dates, either of which
   may be `nil`. Horizontal positions and sizes are percentages of the chart's width.
 

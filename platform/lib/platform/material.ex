@@ -117,6 +117,7 @@ defmodule Platform.Material do
       slug: m.slug,
       status: m.attr_status,
       date: m.attr_date,
+      time: m.attr_time,
       geolocation: m.attr_geolocation,
       project_id: m.project_id,
       display_color: p.color,

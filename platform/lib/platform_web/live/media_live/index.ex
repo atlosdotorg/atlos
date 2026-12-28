@@ -221,21 +221,11 @@ defmodule PlatformWeb.MediaLive.Index do
   end
 
   defp get_timeline(socket, c, page_size) do
-    user = socket.assigns.current_user
-    {query, _pagination_options} = Material.MediaSearch.search_query(Material.Media, c, user)
-
-    items =
-      query
-      |> Timeline.order_chronologically()
-      |> Material.MediaSearch.filter_viewable(user)
-      |> Material.query_media_map_data(for_user: user)
-
-    counts = Timeline.count_by_date(c, user)
+    counts = Timeline.count_by_date(c, socket.assigns.current_user)
     {undated, dated} = Map.pop(counts, nil, 0)
 
     %{
-      items: items,
-      numbers: Timeline.number_within_day(items),
+      items: get_map_data(socket, c),
       counts: counts,
       undated_count: undated,
       # Undated incidents come last, so this is the page on which they start (without a date filter)

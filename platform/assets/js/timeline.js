@@ -108,8 +108,8 @@ export const TimelineChart = {
     }
 }
 
-// Beyond this many incidents in one day, the rest are drawn as plain dots rather than numbered pins
-const MAX_NUMBERED_PINS = 200;
+// Beyond this many incidents in one day, the rest are drawn as simple dots that don't react to hovering
+const MAX_PINS = 200;
 
 const DOTS = "timeline-dots";
 
@@ -117,7 +117,7 @@ export function createTimelineHook(defaultStyle, satelliteStyle) {
     return {
         mounted() {
             this.feed = this.el.querySelector("[data-timeline-feed]");
-            this.markers = new Map(); // From incident slug to its numbered pin
+            this.markers = new Map(); // From incident slug to its pin
             this.popup = null;
             this.popupTimer = null;
             this.readIncidents();
@@ -260,7 +260,7 @@ export function createTimelineHook(defaultStyle, satelliteStyle) {
             this.closePopup();
             this.markers.forEach(marker => marker.remove());
             this.markers.clear();
-            located.slice(0, MAX_NUMBERED_PINS).forEach(incident => this.addPin(incident));
+            located.slice(0, MAX_PINS).forEach(incident => this.addPin(incident));
             this.updateDots();
             this.highlight(isNewDay ? null : this.highlighted);
 
@@ -274,11 +274,17 @@ export function createTimelineHook(defaultStyle, satelliteStyle) {
             // MapLibre positions the outer element, so any styling that moves the pin goes on the inner one
             let element = document.createElement("div");
             element.dataset.timelinePin = incident.slug;
-            element.className = "group cursor-pointer hover:z-10 data-[highlighted]:z-10";
+            // Larger than the dot itself, to make it easier to hit
+            element.className = "group h-6 w-6 flex items-center justify-center cursor-pointer hover:z-10 data-[highlighted]:z-10";
             let pin = document.createElement("div");
-            pin.className = "h-6 min-w-[1.5rem] px-1 rounded-full border-2 border-white bg-amber-400 text-amber-950 text-xs font-semibold shadow flex items-center justify-center transition-transform group-hover:scale-125 group-data-[highlighted]:scale-125 group-data-[highlighted]:bg-amber-500";
-            pin.textContent = incident.number;
+            pin.className = "h-4 w-4 rounded-full border-2 border-white bg-amber-500 shadow transition-transform group-hover:scale-150 group-data-[highlighted]:scale-150";
             element.appendChild(pin);
+            if (incident.time) {
+                let time = document.createElement("div");
+                time.className = "hidden group-hover:block group-data-[highlighted]:block absolute top-full mt-0.5 left-1/2 -translate-x-1/2 pointer-events-none rounded bg-gray-900 text-white text-xs font-mono px-1.5 py-0.5";
+                time.textContent = incident.time;
+                element.appendChild(time);
+            }
 
             element.addEventListener("mouseenter", () => {
                 this.highlight(incident.slug);

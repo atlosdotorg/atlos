@@ -40,7 +40,7 @@ Table view is Atlos’ spreadsheet-like visualization tool. Table view displays 
 In table view, click on the profile image next to any incident to open up the bulk selection tool. Then select as many incidents as you’d like to edit their statuses or tags in bulk. 
 
 ### Timeline view
-Timeline view shows incidents in chronological order, grouped by day, next to a map of the day you're reading. As you scroll, the map follows along: the current day's incidents appear as numbered pins, and earlier incidents as small gray dots. Incidents without a time appear at the end of their day, and incidents without a date appear at the end of the timeline. (On small screens, the map is hidden.)
+Timeline view shows incidents in chronological order, grouped by day, next to a map of the day you're reading. As you scroll, the map follows along: the current day's incidents appear as orange dots, and earlier incidents as small gray dots. Hover over an incident to find it on the map, or over a dot to find it in the timeline. Incidents without a location have a hollow dot. Incidents without a time appear at the end of their day, and incidents without a date appear at the end of the timeline. (On small screens, the map is hidden.)
 
 The chart above the timeline shows how many incidents took place over time. Click a bar or drag across several to filter to those dates. This is the same filter as the **Date** filter, so changing one changes the other.
 

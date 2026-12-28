@@ -45,10 +45,6 @@ defmodule Platform.TimelineTest do
 
       assert Material.query_media_paginated(query, for_user: user, limit: 51).entries
              |> Enum.map(& &1.attr_description) == expected
-
-      # The map must number incidents in the same order as the feed
-      slugs = Material.query_media_map_data(query, for_user: user) |> Enum.map(& &1.slug)
-      assert Enum.map(slugs, &Repo.get_by!(Media, slug: &1).attr_description) == expected
     end
   end
 

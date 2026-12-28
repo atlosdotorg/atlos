@@ -43,7 +43,6 @@ defmodule PlatformWeb.MediaLive.TimelineComponents do
               date={day.date}
               media={day.media}
               count={Map.get(@timeline.counts, day.date, length(day.media))}
-              numbers={@timeline.numbers}
               current_user={@current_user}
             />
             <div :if={Enum.empty?(@media)} class="text-center px-4 py-16 text-sm">
@@ -196,7 +195,6 @@ defmodule PlatformWeb.MediaLive.TimelineComponents do
   attr(:date, :any, required: true)
   attr(:media, :list, required: true)
   attr(:count, :integer, required: true)
-  attr(:numbers, :map, required: true)
   attr(:current_user, :map, required: true)
 
   defp day(assigns) do
@@ -217,18 +215,12 @@ defmodule PlatformWeb.MediaLive.TimelineComponents do
         <span class="grow" />
         <span class="text-gray-500"><%= pluralize(@count) %></span>
       </h3>
-      <.row
-        :for={media <- @media}
-        media={media}
-        number={@numbers[media.id]}
-        current_user={@current_user}
-      />
+      <.row :for={media <- @media} media={media} current_user={@current_user} />
     </section>
     """
   end
 
   attr(:media, :map, required: true)
-  attr(:number, :integer, required: true)
   attr(:current_user, :map, required: true)
 
   defp row(assigns) do
@@ -239,12 +231,11 @@ defmodule PlatformWeb.MediaLive.TimelineComponents do
         data-timeline-row={@media.slug}
         class="flex items-start gap-3 px-4 py-3 border-b hover:bg-gray-50 data-[highlighted]:bg-amber-50 transition-colors"
       >
-        <span class={"shrink-0 h-6 min-w-[1.5rem] px-1 rounded-full text-xs font-semibold flex items-center justify-center " <> if(@media.attr_geolocation, do: "bg-amber-400 text-amber-950", else: "border border-dashed border-gray-400 text-gray-500")}>
-          <%= @number %>
-        </span>
+        <%!-- Matches the incident's dot on the map; hollow if it isn't on the map --%>
+        <span class={"shrink-0 h-3 w-3 mt-1.5 rounded-full " <> if(@media.attr_geolocation, do: "bg-amber-500", else: "border-2 border-gray-300")} />
         <span class="shrink-0 w-11 font-mono text-sm text-gray-600 pt-0.5">
           <%= if @media.attr_time do %>
-            <%= Calendar.strftime(@media.attr_time, "%H:%M") %>
+            <%= format_time(@media.attr_time) %>
           <% else %>
             <span aria-hidden="true" class="text-gray-400">--:--</span>
             <span class="sr-only">No time</span>
@@ -304,7 +295,7 @@ defmodule PlatformWeb.MediaLive.TimelineComponents do
       %{
         slug: item.slug,
         date: item.date || "",
-        number: timeline.numbers[item.id],
+        time: item.time && format_time(item.time),
         lat: lat,
         lon: lon
       }
@@ -330,6 +321,8 @@ defmodule PlatformWeb.MediaLive.TimelineComponents do
   defp describe_dates(min, max), do: "#{format_date(min)} – #{format_date(max)}"
 
   defp format_date(date), do: Calendar.strftime(date, "%-d %b %Y")
+
+  defp format_time(time), do: Calendar.strftime(time, "%H:%M")
 
   defp pluralize(1), do: "1 incident"
   defp pluralize(count), do: "#{count} incidents"
