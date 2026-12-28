@@ -40,7 +40,11 @@ defmodule PlatformWeb.UpdatesLive.PaginatedMediaUpdateFeed do
     end)
   end
 
-  def handle_event("load_more", _params, socket, depth \\ 10) do
+  def handle_event("load_more", _params, socket) do
+    {:noreply, load_more(socket, 10)}
+  end
+
+  defp load_more(socket, depth) do
     results =
       get_feed_media(socket, offset: 10 * (socket.assigns.pagination_index + 1), limit: 50)
 
@@ -66,12 +70,12 @@ defmodule PlatformWeb.UpdatesLive.PaginatedMediaUpdateFeed do
     # Automatically recurse up to 10 times to try to get more results
     if length(old_media) == length(media) do
       if depth > 0 do
-        handle_event("load_more", %{}, new_socket, depth - 1)
+        load_more(new_socket, depth - 1)
       else
-        {:noreply, new_socket}
+        new_socket
       end
     else
-      {:noreply, new_socket}
+      new_socket
     end
   end
 

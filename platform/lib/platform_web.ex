@@ -47,6 +47,8 @@ defmodule PlatformWeb do
       use Phoenix.LiveView,
         layout: {PlatformWeb.LayoutView, :live}
 
+      use PlatformWeb.TrimCrashData
+
       alias Phoenix.LiveView.JS
 
       unquote(view_helpers())
@@ -56,6 +58,7 @@ defmodule PlatformWeb do
   def live_component do
     quote do
       use Phoenix.LiveComponent
+      use PlatformWeb.TrimCrashData
 
       alias Phoenix.LiveView.JS
 

@@ -2,6 +2,8 @@ defmodule PlatformWeb.MediaLive.Card do
   use Phoenix.LiveView,
     layout: {PlatformWeb.LayoutView, :live_iframe}
 
+  use PlatformWeb.TrimCrashData
+
   import PlatformWeb.Components
   alias Platform.Material
 
