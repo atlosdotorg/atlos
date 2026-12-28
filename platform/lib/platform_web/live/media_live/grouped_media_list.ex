@@ -49,10 +49,8 @@ defmodule PlatformWeb.MediaLive.GroupedMediaList do
         <div>
           <div>
             <div class="mb-4 md:flex md:justify-between md:items-center">
-              <.link
-                navigate={link}
-                class={"block text-2xl font-medium heading " <> Platform.Material.Attribute.attr_color(:status, label)}
-              >
+              <.link navigate={link} class="section-title flex items-center gap-3">
+                <span class={"h-3 w-3 rounded-full bg-[color:var(--color-fill)] @high " <> Platform.Material.Attribute.attr_color(:status, label)} />
                 <%= label %>
               </.link>
               <.link

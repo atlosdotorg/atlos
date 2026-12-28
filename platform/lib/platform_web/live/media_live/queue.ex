@@ -41,7 +41,7 @@ defmodule PlatformWeb.MediaLive.Queue do
     <article class="w-full px-4 md:px-8">
       <%= if @tab != "overview" do %>
         <div class="mb-8">
-          <h1 class={"text-3xl font-medium heading mb-2 " <> Platform.Material.Attribute.attr_color(:status, which_to_title(@tab))}>
+          <h1 class={"page-title mb-2 " <> Platform.Material.Attribute.attr_color(:status, which_to_title(@tab))}>
             <.link class="text-gray-400" navigate="/queue">Queue /</.link>
             <%= which_to_title(@tab) %>
           </h1>
@@ -49,7 +49,7 @@ defmodule PlatformWeb.MediaLive.Queue do
         </div>
       <% else %>
         <div class="mb-8">
-          <h1 class="text-3xl font-medium heading">
+          <h1 class="page-title">
             Queue
           </h1>
         </div>

@@ -555,7 +555,7 @@ defmodule PlatformWeb.ProjectsLive.EditComponent do
                 class="flex gap-1 flex-wrap items-center"
                 x-data={"{active: '#{Ecto.Changeset.get_field(ef.source, :color)}'}"}
               >
-                <%= for color <- ["#808080", "#fb923c", "#fbbf24", "#a3e635", "#4ade80", "#2dd4bf", "#22d3ee", "#60a5fa", "#818cf8", "#a78bfa", "#c084fc", "#e879f9", "#f472b6"] do %>
+                <%= for color <- color_options(Ecto.Changeset.get_field(ef.source, :color)) do %>
                   <label class="!mt-0 cursor-pointer">
                     <%= radio_button(ef, :color, color,
                       "x-model": "active",
@@ -656,6 +656,15 @@ defmodule PlatformWeb.ProjectsLive.EditComponent do
     """
   end
 
+  @brand_colors ~w(#ff7900 #ffcea2 #b1a68a #d0de2e #7bb38b #87b1c3 #aa7cb1 #da5f7a #8d9b95 #2a2e2c)
+
+  # Always offer the current color, since it might predate the brand palette.
+  defp color_options(current) when current in [nil, ""], do: @brand_colors
+
+  defp color_options(current) do
+    if current in @brand_colors, do: @brand_colors, else: [current | @brand_colors]
+  end
+
   def render(assigns) do
     ~H"""
     <article>
@@ -732,7 +741,7 @@ defmodule PlatformWeb.ProjectsLive.EditComponent do
                     class="flex gap-1 flex-wrap items-center"
                     x-data={"{active: '#{Ecto.Changeset.get_field(@general_changeset, :color)}'}"}
                   >
-                    <%= for color <- ["#fb923c", "#fbbf24", "#a3e635", "#4ade80", "#2dd4bf", "#22d3ee", "#60a5fa", "#818cf8", "#a78bfa", "#c084fc", "#e879f9", "#f472b6"] do %>
+                    <%= for color <- color_options(Ecto.Changeset.get_field(@general_changeset, :color)) do %>
                       <label class="!mt-0 cursor-pointer">
                         <%= radio_button(f, :color, color,
                           "x-model": "active",
@@ -865,8 +874,7 @@ defmodule PlatformWeb.ProjectsLive.EditComponent do
                       class="button ~urge @high"
                       ,
                     >
-                      <Heroicons.plus mini class="-ml-0.5 mr-2 text-urge-200 h-5 w-5" />
-                      Add&nbsp;Group
+                      <Heroicons.plus mini class="-ml-0.5 mr-2 h-5 w-5" /> Add&nbsp;Group
                     </button>
                     <button
                       :if={Permissions.can_edit_project_metadata?(@current_user, @project)}
@@ -876,8 +884,7 @@ defmodule PlatformWeb.ProjectsLive.EditComponent do
                       class="button ~urge @high"
                       ,
                     >
-                      <Heroicons.plus mini class="-ml-0.5 mr-2 text-urge-200 h-5 w-5" />
-                      Add&nbsp;Attribute
+                      <Heroicons.plus mini class="-ml-0.5 mr-2 h-5 w-5" /> Add&nbsp;Attribute
                     </button>
                   </div>
                 </div>

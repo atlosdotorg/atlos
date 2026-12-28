@@ -7,7 +7,7 @@
             <!-- Completed Step -->
             <a
               href="#"
-              class="block h-2.5 w-2.5 rounded-full bg-urge-600 hover:bg-urge-900"
+              class="block h-2.5 w-2.5 rounded-full bg-urge-500 hover:bg-urge-900"
               x-on:click="page = p"
               x-show="p < page"
             >
@@ -22,7 +22,7 @@
               <span class="absolute flex h-5 w-5 p-px" aria-hidden="true">
                 <span class="h-full w-full rounded-full bg-urge-200"></span>
               </span>
-              <span class="relative block h-2.5 w-2.5 rounded-full bg-urge-600" aria-hidden="true">
+              <span class="relative block h-2.5 w-2.5 rounded-full bg-urge-500" aria-hidden="true">
               </span>
               <span class="sr-only" x-text="'Step ' + p"></span>
             </span>
@@ -37,7 +37,7 @@
     <section class="mt-8 text-base text-neutral-700">
       <article x-show="page === 0" class="flex flex-col gap-4" x-transition:enter>
         <div>
-          <h3 class="text-3xl font-bold text-neutral-900 text-gray-900 text-center">
+          <h3 class="section-title text-center">
             Welcome to Atlos!
           </h3>
         </div>
@@ -69,7 +69,7 @@
       </article>
       <article x-show="page === 1" class="flex flex-col gap-4" x-transition:enter x-cloak>
         <div>
-          <h3 class="text-3xl font-bold text-neutral-900 text-gray-900 text-center">
+          <h3 class="section-title text-center">
             Atlos is built around incidents.
           </h3>
         </div>
@@ -94,7 +94,7 @@
       </article>
       <article x-show="page === 2" class="flex flex-col gap-4" x-transition:enter x-cloak>
         <div>
-          <h3 class="text-3xl font-bold text-neutral-900 text-gray-900 text-center">
+          <h3 class="section-title text-center">
             Use projects to organize investigations.
           </h3>
         </div>
@@ -128,7 +128,7 @@
       </article>
       <article x-show="page === 3" class="flex flex-col gap-4" x-transition:enter x-cloak>
         <div>
-          <h3 class="text-3xl font-bold text-neutral-900 text-gray-900 text-center">
+          <h3 class="section-title text-center">
             We take safety seriously.
           </h3>
         </div>
@@ -162,7 +162,7 @@
       </article>
       <article x-show="page === 4" class="flex flex-col gap-4" x-transition:enter x-cloak>
         <div>
-          <h3 class="text-3xl font-bold text-neutral-900 text-gray-900 text-center">
+          <h3 class="section-title text-center">
             We're deeply committed to security.
           </h3>
         </div>
@@ -195,7 +195,7 @@
       </article>
       <article x-show="page === 5" class="flex flex-col gap-4" x-transition:enter x-cloak>
         <div>
-          <h3 class="text-3xl font-bold text-neutral-900 text-gray-900 text-center">
+          <h3 class="section-title text-center">
             Start for free. When you're ready, choose from one of three tiers:
           </h3>
         </div>
@@ -228,7 +228,7 @@
       </article>
       <article x-show="page === 6" class="flex flex-col gap-4" x-transition:enter x-cloak>
         <div>
-          <h3 class="text-3xl font-bold text-neutral-900 text-gray-900 text-center">
+          <h3 class="section-title text-center">
             Time to get started!
           </h3>
         </div>

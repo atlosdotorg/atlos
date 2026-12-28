@@ -1266,6 +1266,7 @@ defmodule Platform.Material.Attribute do
           "To Do" -> "~positive"
           "In Progress" -> "~purple"
           "Cancelled" -> "~neutral"
+          "Help Needed" -> "~sepia"
           "Ready for Review" -> "~cyan"
           "Completed" -> "~urge"
           "Needs Upload" -> "~neutral"

@@ -175,7 +175,7 @@ function htmlToElement(html) {
 }
 
 // Show progress bar on live navigation and form submits
-topbar.config({ barColors: { 0: "#29d" }, shadowColor: "rgba(0, 0, 0, .3)" })
+topbar.config({ barColors: { 0: "#ff7900" }, shadowColor: "rgba(0, 0, 0, .3)" })
 window.addEventListener("phx:page-loading-start", () => topbar.show())
 window.addEventListener("phx:page-loading-stop", () => topbar.hide())
 window.addEventListener("atlos:updating", () => topbar.show())
@@ -349,7 +349,7 @@ function initializeMaps() {
             zoom: 14
         });
 
-        new maplibregl.Marker({ color: "#60a5fa" })
+        new maplibregl.Marker({ color: "#ff7900" })
             .setLngLat([lon, lat])
             .addTo(map);
     });
@@ -471,7 +471,7 @@ function initializeMaps() {
                 'paint': {
                     'circle-radius': 7,
                     'circle-color': ["get", "color"],
-                    'circle-opacity': 0.6,
+                    'circle-opacity': 0.85,
                 },
             });
 

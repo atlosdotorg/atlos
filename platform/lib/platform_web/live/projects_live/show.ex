@@ -73,10 +73,8 @@ defmodule PlatformWeb.ProjectsLive.Show do
         <article class="w-full h-full xl:max-w-screen-xl md:mx-auto px-4">
           <div class="pt-4 w-full flex flex-col md:flex-row md:justify-between gap-4">
             <div>
-              <p class="text-neutral-500 text-sm font-base flex items-center gap-2">
-                Project
-              </p>
-              <h1 class="text-3xl font-semibold heading">
+              <p class="eyebrow mb-1">Project <%= @project.code %></p>
+              <h1 class="page-title">
                 <div class="inline-flex items-center">
                   <%= @project.name %>
                   <span style={"color: #{@project.color}"}>
@@ -114,7 +112,7 @@ defmodule PlatformWeb.ProjectsLive.Show do
                   x-on:click="window.openNewIncidentDialog"
                   class="button ~urge @high"
                 >
-                  <Heroicons.plus mini class="-ml-0.5 mr-2 text-urge-200 h-5 w-5" /> New Incident
+                  <Heroicons.plus mini class="-ml-0.5 mr-2 h-5 w-5" /> New Incident
                 </button>
               <% end %>
             </div>
@@ -224,8 +222,9 @@ defmodule PlatformWeb.ProjectsLive.Show do
                     </div>
                   <% else %>
                     <%= for {status, count} <- @status_statistics |> Enum.sort_by(fn {status, _count} -> Enum.find_index(["To Do", "In Progress", "Help Needed", "Ready for Review", "Completed", "Cancelled"], fn x -> x == status end) || -1 end) do %>
-                      <% status_color = Platform.Material.Attribute.attr_color(:status, status) %>
-                      <.link
+                      <.status_statistic
+                        status={status}
+                        count={count}
                         navigate={
                           Routes.live_path(@socket, PlatformWeb.MediaLive.Index, %{
                             attr_status: [status],
@@ -233,22 +232,7 @@ defmodule PlatformWeb.ProjectsLive.Show do
                             display: :cards
                           })
                         }
-                        class="relative overflow-hidden rounded-lg group p-2 hover:bg-neutral-100 transition"
-                      >
-                        <dt>
-                          <div class={"absolute rounded-md p-3 mt-[2px] section @high opacity-50 " <> status_color}>
-                            <.attribute_icon name={:status} value={status} />
-                          </div>
-                          <p class="ml-16 truncate text-sm font-medium text-gray-500">
-                            <%= status %>
-                          </p>
-                        </dt>
-                        <dd class="ml-16 flex items-baseline">
-                          <p class="text-2xl font-medium text-gray-900">
-                            <%= count |> Formatter.format_number() %>
-                          </p>
-                        </dd>
-                      </.link>
+                      />
                     <% end %>
                     <.link href={"/projects/#{@project.id}/queue"} class="text-button p-2">
                       View in queue &rarr;

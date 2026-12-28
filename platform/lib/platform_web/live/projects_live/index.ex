@@ -30,7 +30,7 @@ defmodule PlatformWeb.ProjectsLive.Index do
     ~H"""
     <article class="w-full xl:max-w-screen-xl md:mx-auto px-4">
       <div class="mb-8 flex flex-col md:flex-row md:justify-between gap-4 pb-4 border-b">
-        <h1 class="text-3xl font-medium heading">
+        <h1 class="page-title">
           Projects
         </h1>
         <%= if Permissions.can_create_project?(@current_user) do %>
@@ -76,7 +76,7 @@ defmodule PlatformWeb.ProjectsLive.Index do
         <% inactive_projects = @projects |> Enum.reject(& &1.active) %>
         <%= if not Enum.empty?(inactive_projects) do %>
           <div class="mt-16">
-            <h2 class="text-xl font-medium">
+            <h2 class="section-title">
               Archived Projects
             </h2>
             <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mt-4">

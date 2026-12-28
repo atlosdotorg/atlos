@@ -15,6 +15,107 @@ defmodule PlatformWeb.Components do
   alias PlatformWeb.Router.Helpers, as: Routes
   alias Platform.Permissions
 
+  attr(:class, :string, default: "h-6")
+
+  @doc "The Atlos wordmark. Inherits its color from the surrounding text."
+  def wordmark(assigns) do
+    ~H"""
+    <svg
+      viewBox="0 0 709 149"
+      fill="currentColor"
+      xmlns="http://www.w3.org/2000/svg"
+      role="img"
+      aria-label="Atlos"
+      class={@class}
+    >
+      <path
+        fill-rule="evenodd"
+        clip-rule="evenodd"
+        d="M620.028 99.4356C623.668 118.798 637.418 131.908 660.065 131.908C678.466 131.908 690.801 124.647 690.801 110.327C690.801 95.8051 678.264 86.9305 649.551 79.6695C626.094 73.8203 604.863 62.3237 604.863 39.3305C604.863 15.1271 624.275 0 651.775 0C682.511 0 702.934 19.161 705.967 45.583L687.768 46.7932C685.139 28.8424 671.389 16.9424 651.573 16.9424C635.194 16.9424 623.061 25.6152 623.061 39.3305C623.061 55.8396 641.928 61.0209 659.438 65.8297C660.326 66.0734 661.21 66.3161 662.088 66.5593C688.172 73.8203 709 86.7288 709 108.512C709 135.136 684.735 148.851 658.65 148.851C627.308 148.851 604.256 129.69 601.829 100.646L620.028 99.4356ZM0 146.43L51.7654 3.22711H75.2216L126.987 146.43H107.979L93.6226 105.688H33.3644L19.0076 146.43H0ZM64.3038 20.7048H62.6832L39.2285 88.7458H87.7585L64.3038 20.7048ZM253.181 3.22711V20.1695H208.493V146.43H191.103V20.1695H146.415V3.22711H253.181ZM305.174 3.22711V146.43H394.348V129.488H322.564V3.22711H305.174ZM496.737 23.6335C502.365 23.6834 506.968 19.1849 507.019 13.586C507.069 7.98707 502.547 3.40781 496.919 3.35795C491.291 3.30809 486.688 7.8065 486.638 13.4054C486.588 19.0044 491.109 23.5836 496.737 23.6335ZM463.41 21.6145C466.995 25.9311 466.383 32.3213 462.044 35.8875C457.705 39.4537 451.282 38.8454 447.697 34.5288C444.112 30.2122 444.724 23.8219 449.063 20.2558C453.402 16.6896 459.825 17.2979 463.41 21.6145ZM443.823 66.7818C444.846 61.276 441.19 55.9872 435.655 54.9689C430.121 53.9506 424.805 57.5884 423.781 63.0942C422.758 68.6 426.414 73.8888 431.949 74.9071C437.483 75.9254 442.799 72.2876 443.823 66.7818ZM548.315 66.8663C549.292 72.3804 554.577 76.0623 560.12 75.09C565.663 74.1177 569.364 68.8595 568.386 63.3454C567.409 57.8313 562.124 54.1494 556.581 55.1217C551.038 56.094 547.337 61.3522 548.315 66.8663ZM541.953 102.189C539.122 107.029 540.772 113.234 545.636 116.05C550.501 118.866 556.739 117.225 559.57 112.386C562.4 107.546 560.751 101.34 555.886 98.5243C551.021 95.7086 544.783 97.3493 541.953 102.189ZM507.996 138.236C506.084 132.97 508.826 127.159 514.119 125.257C519.413 123.355 525.254 126.083 527.166 131.349C529.077 136.615 526.336 142.426 521.042 144.328C515.749 146.23 509.908 143.503 507.996 138.236ZM477.68 125.252C472.39 123.338 466.543 126.053 464.62 131.315C462.697 136.577 465.425 142.394 470.715 144.307C476.004 146.221 481.851 143.506 483.774 138.244C485.698 132.982 482.969 127.165 477.68 125.252ZM436.05 98.4919C440.921 95.6884 447.155 97.3449 449.973 102.192C452.791 107.038 451.126 113.24 446.254 116.044C441.382 118.847 435.149 117.191 432.331 112.344C429.513 107.497 431.178 101.295 436.05 98.4919ZM544.844 34.886C541.21 39.1609 534.78 39.6951 530.483 36.0791C526.185 32.4631 525.648 26.0663 529.283 21.7913C532.918 17.5164 539.348 16.9822 543.645 20.5981C547.942 24.2141 548.479 30.611 544.844 34.886Z"
+      />
+    </svg>
+    """
+  end
+
+  attr(:class, :string, default: "h-6 w-6")
+
+  @doc "The Atlos laurel, for decoration. Inherits its color from the surrounding text."
+  def laurel(assigns) do
+    ~H"""
+    <svg
+      viewBox="0 0 100 100"
+      fill="currentColor"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+      class={@class}
+    >
+      <g>
+        <circle cx="50.51" cy="10.58" r="6.53" />
+        <circle cx="76.11" cy="20.18" r="6.53" />
+        <circle cx="89.81" cy="43.73" r="6.53" />
+        <circle cx="84.94" cy="70.74" r="6.53" />
+        <circle cx="63.70" cy="88.27" r="6.53" />
+        <circle cx="36.05" cy="88.27" r="6.53" />
+        <circle cx="14.93" cy="70.74" r="6.53" />
+        <circle cx="10.19" cy="43.60" r="6.53" />
+        <circle cx="24.14" cy="20.05" r="6.53" />
+      </g>
+    </svg>
+    """
+  end
+
+  slot(:inner_block, required: true)
+
+  @doc "The dark, branded backdrop used outside of the main application (e.g., when signing in)."
+  def interstitial_shell(assigns) do
+    ~H"""
+    <div class="relative min-h-screen bg-ink overflow-hidden">
+      <.laurel class="hidden md:block absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 h-[145vh] w-[145vh] max-w-none text-neutral-700 opacity-60 pointer-events-none" />
+      <div class="relative min-h-screen flex justify-center items-center py-12 px-4 sm:px-6 lg:px-8">
+        <%= render_slot(@inner_block) %>
+      </div>
+    </div>
+    """
+  end
+
+  @doc "The wordmark and instance name, as shown above interstitial cards."
+  def interstitial_logo(assigns) do
+    assigns = assign(assigns, :name, Utils.get_instance_name())
+
+    ~H"""
+    <a href="/" class="mb-8 flex flex-col items-center gap-3 text-parchment">
+      <.wordmark class="h-9" />
+      <span :if={not is_nil(@name)} class="font-mono text-xs uppercase tracking-widest">
+        <%= @name %>
+      </span>
+    </a>
+    """
+  end
+
+  attr(:status, :string, required: true)
+  attr(:count, :integer, required: true)
+  attr(:navigate, :string, required: true)
+
+  @doc "A linked count of the incidents with a given status."
+  def status_statistic(assigns) do
+    ~H"""
+    <.link
+      navigate={@navigate}
+      class="flex items-center gap-4 rounded-full border border-neutral-300 p-1.5 pr-6 hover:bg-white transition"
+    >
+      <div class={"rounded-full h-12 w-12 shrink-0 flex items-center justify-center !text-white bg-[color:var(--color-fill)] @high " <> Attribute.attr_color(:status, @status)}>
+        <.attribute_icon name={:status} value={@status} />
+      </div>
+      <div class="min-w-0">
+        <dt class="truncate font-mono text-xs text-gray-500"><%= @status %></dt>
+        <dd class="font-mono text-2xl leading-7 text-gray-900">
+          <%= @count |> Formatter.format_number() %>
+        </dd>
+      </div>
+    </.link>
+    """
+  end
+
   def navlink(%{request_path: path} = assigns) do
     assigns =
       assigns
@@ -26,9 +127,9 @@ defmodule PlatformWeb.Components do
 
     classes =
       if active do
-        "transition self-start bg-neutral-800 text-white group w-full p-3 rounded-md flex flex-col items-center text-xs font-medium"
+        "nav-item nav-item-active transition self-start bg-neutral-700 text-white group w-full p-3 rounded flex flex-col items-center text-xs font-semibold"
       else
-        "transition self-start text-neutral-100 hover:bg-neutral-800 hover:text-white group w-full p-3 rounded-md flex flex-col items-center text-xs font-medium"
+        "nav-item transition self-start text-parchment hover:bg-neutral-800 hover:text-white group w-full p-3 rounded flex flex-col items-center text-xs font-normal"
       end
 
     assigns = assign(assigns, :classes, classes)
@@ -83,7 +184,7 @@ defmodule PlatformWeb.Components do
         phx-target={@target}
       >
         <div
-          class="fixed inset-0 bg-gray-500/50 transition opacity-0"
+          class="fixed inset-0 bg-ink/60 transition opacity-0"
           phx-mounted={
             JS.transition({"ease-in duration-75", "opacity-0", "opacity-100"},
               time: 75
@@ -106,7 +207,7 @@ defmodule PlatformWeb.Components do
         </span>
 
         <div
-          class={"mt-24 mb-16 md:mt-16 relative inline-block opacity-0 scale-75 align-bottom bg-white rounded-lg text-left shadow-xl transform transition-all sm:align-middle sm:max-w-xl sm:w-full max-w-full min-w-0 " <> (if @wide, do: "lg:max-w-4xl xl:max-w-5xl", else: "") <> (if @no_pad, do: "", else: "px-4 pt-5 pb-4 sm:p-6")}
+          class={"mt-24 mb-16 md:mt-16 relative inline-block opacity-0 scale-75 align-bottom bg-white rounded-xl text-left shadow-xl transform transition-all sm:align-middle sm:max-w-xl sm:w-full max-w-full min-w-0 " <> (if @wide, do: "lg:max-w-4xl xl:max-w-5xl", else: "") <> (if @no_pad, do: "", else: "px-4 pt-5 pb-4 sm:p-6")}
           phx-mounted={
             JS.transition({"ease-out duration-75", "opacity-0 scale-75", "opacity-100 scale-100"},
               time: 75
@@ -173,7 +274,7 @@ defmodule PlatformWeb.Components do
 
     ~H"""
     <div class={
-      "bg-white shadow rounded-lg divide-y divide-gray-200 " <>
+      "bg-white border border-gray-200 rounded-xl divide-y divide-gray-200 " <>
         @class
     }>
       <%= unless Enum.empty?(@header) do %>
@@ -223,7 +324,7 @@ defmodule PlatformWeb.Components do
           ~H"""
           <svg
             aria-hidden="true"
-            class="w-5 h-5 mt-1 text-gray-200 animate-spin fill-blue-600"
+            class="w-5 h-5 mt-1 text-gray-200 animate-spin fill-urge-500"
             viewBox="0 0 100 101"
             fill="none"
             xmlns="http://www.w3.org/2000/svg"
@@ -294,22 +395,22 @@ defmodule PlatformWeb.Components do
     ~H"""
     <div class="md:w-28 h-20"></div>
     <div
-      class="w-full md:w-28 bg-neutral-700 fixed z-50 md:h-screen self-start non-modal-overflow-y-auto"
+      class="w-full md:w-28 bg-ink fixed z-50 md:h-screen self-start non-modal-overflow-y-auto"
       x-data="{ open: window.innerWidth >= 768 }"
       x-transition
     >
       <div class="w-full pt-6 flex flex-col items-center md:h-full">
-        <div class="flex w-full px-4 md:px-0 border-b pb-6 md:pb-0 md:border-0 border-neutral-600 justify-between md:justify-center items-center">
+        <div class="flex w-full px-4 md:px-0 border-b pb-6 md:pb-0 md:border-0 border-neutral-700 justify-between md:justify-center items-center">
           <.link
             navigate="/"
             class="flex gap-2 md:gap-0 md:flex-col items-center text-white"
             title={"Atlos version #{@version} (runtime: #{@runtime})"}
           >
-            <span class="text-xl py-px px-1 rounded-sm bg-white text-neutral-700 uppercase font-extrabold font-mono">
-              Atlos
+            <span class="bg-white text-ink rounded px-2 py-2">
+              <.wordmark class="h-4" />
             </span>
             <%= if not is_nil(@name) do %>
-              <span class="font-mono md:text-sm uppercase font-medium text-xl md:mt-1">
+              <span class="font-mono text-xs md:text-[0.65rem] uppercase tracking-wider md:mt-2">
                 <%= @name %>
               </span>
             <% end %>
@@ -347,11 +448,11 @@ defmodule PlatformWeb.Components do
           x-show="open"
         >
           <.navlink to="/home" label="Home" request_path={@path}>
-            <Heroicons.home solid class="text-neutral-300 group-hover:text-white h-6 w-6" />
+            <Heroicons.home class="h-6 w-6" />
           </.navlink>
 
           <.navlink to={"/profile/#{@current_user.username}"} label="Profile" request_path={@path}>
-            <Heroicons.user mini class="text-neutral-300 group-hover:text-white h-6 w-6" />
+            <Heroicons.user class="h-6 w-6" />
           </.navlink>
 
           <.navlink
@@ -367,7 +468,7 @@ defmodule PlatformWeb.Components do
           >
             <svg
               xmlns="http://www.w3.org/2000/svg"
-              class="text-neutral-300 group-hover:text-white h-6 w-6"
+              class="h-6 w-6"
               fill="none"
               viewBox="0 0 24 24"
               stroke="currentColor"
@@ -383,7 +484,7 @@ defmodule PlatformWeb.Components do
 
           <.navlink to="/projects" label="Projects" request_path={@path}>
             <svg
-              class="text-neutral-300 group-hover:text-white h-6 w-6"
+              class="h-6 w-6"
               xmlns="http://www.w3.org/2000/svg"
               fill="none"
               viewBox="0 0 24 24"
@@ -403,7 +504,7 @@ defmodule PlatformWeb.Components do
             <div class="relative">
               <svg
                 xmlns="http://www.w3.org/2000/svg"
-                class="text-neutral-300 group-hover:text-white h-6 w-6"
+                class="h-6 w-6"
                 fill="none"
                 viewBox="0 0 24 24"
                 stroke="currentColor"
@@ -417,7 +518,7 @@ defmodule PlatformWeb.Components do
               </svg>
               <%= if @has_unread_notifications do %>
                 <% active = String.starts_with?(@path, "/notifications") %>
-                <div class={"text-urge-400 absolute top-[3px] right-[3px] rounded-full ring-2 group-hover:ring-neutral-800 " <> (if active, do: "ring-neutral-800", else: "ring-neutral-700")}>
+                <div class={"text-urge-500 absolute top-[3px] right-[3px] rounded-full ring-2 group-hover:ring-neutral-800 " <> (if active, do: "ring-neutral-700", else: "ring-ink")}>
                   <svg
                     viewBox="0 0 100 100"
                     xmlns="http://www.w3.org/2000/svg"
@@ -432,18 +533,7 @@ defmodule PlatformWeb.Components do
           </.navlink>
           <%= if !is_nil(@current_user) and Accounts.is_admin(@current_user) do %>
             <.navlink to="/adminland" label="Adminland" request_path={@path}>
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                class="text-neutral-300 group-hover:text-white h-6 w-6"
-                viewBox="0 0 20 20"
-                fill="currentColor"
-              >
-                <path
-                  fill-rule="evenodd"
-                  d="M10.496 2.132a1 1 0 00-.992 0l-7 4A1 1 0 003 8v7a1 1 0 100 2h14a1 1 0 100-2V8a1 1 0 00.496-1.868l-7-4zM6 9a1 1 0 00-1 1v3a1 1 0 102 0v-3a1 1 0 00-1-1zm3 1a1 1 0 012 0v3a1 1 0 11-2 0v-3zm5-1a1 1 0 00-1 1v3a1 1 0 102 0v-3a1 1 0 00-1-1z"
-                  clip-rule="evenodd"
-                />
-              </svg>
+              <Heroicons.building_library class="h-6 w-6" />
             </.navlink>
           <% end %>
           <div class="hidden md:block flex-grow"></div>
@@ -456,7 +546,7 @@ defmodule PlatformWeb.Components do
             >
               <div data-tooltip="Ctrl + I">
                 <.navlink label="New" request_path={@path}>
-                  <Heroicons.plus mini class="text-neutral-300 group-hover:text-white h-6 w-6" />
+                  <Heroicons.plus class="h-6 w-6" />
                 </.navlink>
               </div>
             </.live_component>
@@ -469,10 +559,7 @@ defmodule PlatformWeb.Components do
             >
               <div data-tooltip="Ctrl + K">
                 <.navlink label="Search" request_path={@path}>
-                  <Heroicons.magnifying_glass
-                    mini
-                    class="text-neutral-300 group-hover:text-white h-6 w-6"
-                  />
+                  <Heroicons.magnifying_glass class="h-6 w-6" />
                 </.navlink>
               </div>
             </.live_component>
@@ -484,13 +571,13 @@ defmodule PlatformWeb.Components do
             class="w-full"
           >
             <.navlink to="/settings#billing" label="Upgrade" request_path={@path}>
-              <Heroicons.arrow_up_circle mini class="text-neutral-300 group-hover:text-white h-6 w-6" />
+              <Heroicons.arrow_up_circle class="h-6 w-6" />
             </.navlink>
           </div>
           <%= if not is_nil(@current_user) do %>
             <.navlink to="/settings" label="Account" request_path={@path}>
               <img
-                class="relative z-30 inline-block h-6 w-6 rounded-full ring-2 ring-neutral-300"
+                class="relative z-30 inline-block h-6 w-6 rounded-full ring-1 ring-neutral-400"
                 src={Accounts.get_profile_photo_path(@current_user)}
                 title="Your profile photo"
                 alt={"Profile photo for #{@current_user.username} (you)"}
@@ -520,7 +607,7 @@ defmodule PlatformWeb.Components do
               <!-- Completed Step -->
               <div class="group flex items-center w-full">
                 <span class="px-6 py-4 flex items-center text-sm font-medium">
-                  <span class="flex-shrink-0 w-10 h-10 flex items-center justify-center bg-urge-600 rounded-full ">
+                  <span class="flex-shrink-0 w-10 h-10 flex items-center justify-center bg-urge-500 rounded-full ">
                     <!-- Heroicon name: solid/check -->
                     <svg
                       class="w-6 h-6 text-white"
@@ -797,7 +884,7 @@ defmodule PlatformWeb.Components do
                     data-tooltip="This action was taken by a bot."
                   >
                     <%= @head.api_token.name %>
-                    <span class="font-normal text-xs badge ~urge self-center">Bot</span>
+                    <span class="font-normal text-xs badge ~neutral self-center">Bot</span>
                   </span>
                   <%= case @head.type do %>
                     <% :update_attribute -> %>
@@ -912,7 +999,7 @@ defmodule PlatformWeb.Components do
                     data-tooltip="This action was taken by a bot."
                   >
                     <%= @update.api_token.name %>
-                    <span class="font-normal text-xs badge ~urge self-center">Bot</span>
+                    <span class="font-normal text-xs badge ~neutral self-center">Bot</span>
                   </span>
                   <%= case @update.type do %>
                     <% :update_attribute -> %>
@@ -2619,7 +2706,7 @@ defmodule PlatformWeb.Components do
   def media_card_lazy(assigns) do
     ~H"""
     <div>
-      <div class="fixed w-[350px] h-[190px] flex rounded-lg shadow-lg items-center bg-white justify-around -z-50">
+      <div class="fixed w-[350px] h-[190px] flex rounded-xl shadow-lg items-center bg-white justify-around -z-50">
         <.loading_spinner />
       </div>
       <dynamic tag="iframe" src={"/incidents/#{@media.slug}/card"} width="350px" height="190px" />
@@ -2679,7 +2766,7 @@ defmodule PlatformWeb.Components do
 
   def media_card_inner(assigns) do
     ~H"""
-    <div class={"flex items-stretch group flex-row bg-white overflow-hidden shadow rounded-lg justify-between h-[190px] " <> (if @border, do: "border ", else: "") <> @class}>
+    <div class={"flex items-stretch group flex-row bg-white overflow-hidden border border-gray-200 rounded-xl justify-between h-[190px] transition hover:border-gray-400 " <> (if @border, do: "shadow ", else: "") <> @class}>
       <%= if Permissions.can_view_media?(@current_user, @media) do %>
         <div class="p-2 flex flex-col w-3/4 gap-2 relative">
           <section>
@@ -3839,7 +3926,7 @@ defmodule PlatformWeb.Components do
             <span class="font-normal text-xs badge ~critical self-center">Admin</span>
           <% end %>
           <%= if String.length(user.flair) > 0 and @flair do %>
-            <span class="font-normal text-xs badge ~urge self-center"><%= user.flair %></span>
+            <span class="font-normal text-xs badge ~neutral self-center"><%= user.flair %></span>
           <% end %>
         </span>
       </.link>
@@ -3947,10 +4034,10 @@ defmodule PlatformWeb.Components do
     ~H"""
     <section class="inset-x-0 pb-2 sm:pb-5 z-50">
       <div class="max-w-7xl mx-auto md:pl-36 px-2 sm:px-6 md:px-8">
-        <div class="p-2 rounded-lg bg-neutral-600 shadow-lg sm:p-3">
+        <div class="p-2 rounded-lg bg-ink shadow-lg sm:p-3">
           <div class="flex items-center justify-between flex-wrap">
             <div class="w-0 flex-1 flex items-center">
-              <span class="flex p-2 rounded-lg bg-neutral-800">
+              <span class="flex p-2 rounded-lg bg-neutral-700">
                 <svg
                   xmlns="http://www.w3.org/2000/svg"
                   class="h-6 w-6 text-white"
@@ -4073,9 +4160,9 @@ defmodule PlatformWeb.Components do
 
   def project_card_inner(assigns) do
     ~H"""
-    <div class="bg-white rounded-lg shadow overflow-hidden p-4 flex-col gap-2 min-w-[15rem]">
+    <div class="bg-white rounded-xl border border-gray-200 hover:border-gray-400 transition overflow-hidden p-5 flex-col gap-2 min-w-[15rem]">
       <p class="text-xs text-neutral-600 flex justify-between">
-        <span class="font-mono"><%= @project.code %></span>
+        <span class="font-mono tracking-wider"><%= @project.code %></span>
         <span :if={not @project.active} class="text-yellow-600 font-medium">Archived</span>
       </p>
       <p class="font-medium text-lg inline-flex items-center">
@@ -4107,7 +4194,7 @@ defmodule PlatformWeb.Components do
 
   def project_list_item_inner(assigns) do
     ~H"""
-    <div class="rounded-full hover:bg-white transition overflow-hidden text-sm border flex items-center gap-2 py-1 px-2">
+    <div class="rounded-full hover:bg-white transition overflow-hidden text-sm border border-neutral-300 flex items-center gap-2 py-1 px-3">
       <span :if={not @project.active}>
         <Heroicons.archive_box mini class="h-4 w-4 text-yellow-600/75 ml-1" />
       </span>

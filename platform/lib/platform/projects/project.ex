@@ -8,7 +8,7 @@ defmodule Platform.Projects.Project do
     field(:code, :string)
     field(:name, :string)
     field(:description, :string, default: "")
-    field(:color, :string, default: "#fb923c")
+    field(:color, :string, default: "#ff7900")
     field(:active, :boolean, default: true)
     field(:source_material_archival_enabled, :boolean, default: true)
 

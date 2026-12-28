@@ -9,14 +9,14 @@
       />
       <div class="flex flex-col gap-4">
         <div class="flex gap-4 flex-wrap items-center">
-          <span class="font-medium text-3xl">
+          <span class="page-title">
             <%= @username %>
           </span>
           <%= if Accounts.is_admin(@user) do %>
             <p class="chip ~critical">Admin</p>
           <% end %>
           <%= if String.length(@user.flair || "") > 0 do %>
-            <p class="chip ~urge"><%= @user.flair %></p>
+            <p class="chip ~neutral"><%= @user.flair %></p>
           <% end %>
         </div>
       </div>
@@ -46,7 +46,7 @@
   </div>
   <div class="flex gap-8 flex-col w-full max-w-full overflow-hidden">
     <nav
-      class="isolate flex flex-col md:flex-row divide-x divide-gray-200 rounded-lg shadow mt-2 mb-4"
+      class="isolate flex flex-col md:flex-row divide-x divide-gray-200 rounded-lg border border-gray-200 overflow-hidden mt-2 mb-4"
       aria-label="Tabs"
     >
       <!-- Current: "text-gray-900", Default: "text-gray-500 hover:text-gray-700" -->

@@ -4,7 +4,7 @@
 
 @layer components {
   .badge {
-    @apply inline-flex items-center px-1 py-px rounded !font-medium;
+    @apply inline-flex items-center px-1.5 py-px rounded font-mono !font-normal;
   }
 
   a[internal-tag] {
@@ -51,7 +51,7 @@
   }
 
   .chip {
-    @apply !font-medium;
+    @apply font-mono !font-normal;
   }
 
   #map {
@@ -82,27 +82,53 @@
   }
 
   .button:not(.original) {
-    @apply inline-flex justify-center py-2 px-4 border border-transparent shadow-sm text-sm font-medium rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 transition;
+    @apply inline-flex justify-center py-2 px-4 border border-transparent text-sm font-semibold rounded focus:outline-none focus:ring-2 focus:ring-offset-2 transition;
   }
 
   .base-button {
-    @apply transition inline-flex items-center px-4 py-2 border border-gray-300 rounded-md shadow-sm text-sm font-medium text-gray-700 bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-urge-500;
+    @apply transition inline-flex items-center px-4 py-2 border border-gray-400 rounded text-sm font-semibold text-gray-900 bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-urge-500;
   }
 
   .text-button {
-    @apply rounded-md font-medium text-urge-600 hover:text-urge-500 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-urge-500;
+    @apply rounded font-medium text-urge-600 hover:text-urge-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-urge-500;
   }
 
   .sec-head {
-    @apply text-lg font-medium leading-6 text-gray-900;
+    @apply text-lg font-semibold leading-6 text-gray-900;
   }
 
   .sec-subhead {
     @apply mt-1 text-sm text-gray-600;
   }
 
+  /* Headline: Newsreader Light, with slightly tightened letter-spacing */
+  .page-title {
+    @apply font-serif font-light text-4xl leading-tight text-gray-900;
+    letter-spacing: -0.015em;
+  }
+
+  .section-title {
+    @apply font-serif font-light text-3xl leading-tight text-gray-900;
+    letter-spacing: -0.01em;
+  }
+
+  /* Eyebrows & labels: Geist Mono Regular, uppercase, widely spaced */
+  .eyebrow {
+    @apply font-mono font-normal text-xs uppercase text-gray-700 inline-flex items-center gap-2;
+    letter-spacing: 0.1em;
+  }
+
+  .eyebrow::before {
+    content: "";
+    @apply h-2 w-2 rounded-full bg-urge-500 shrink-0;
+  }
+
+  .eyebrow-dark {
+    @apply text-parchment;
+  }
+
   .page-header {
-    @apply heading font-medium border-b border-gray-200 pb-4;
+    @apply page-title border-b border-gray-200 pb-4;
   }
 
   .phx-submit-loading.pulse-form-on-submit {
@@ -154,7 +180,7 @@
   }
 
   .phx-form input[type="checkbox"] {
-    @apply h-4 w-4 text-urge-600 focus:ring-urge-500 border-gray-300 rounded;
+    @apply h-4 w-4 text-urge-500 focus:ring-urge-500 border-gray-300 rounded;
   }
 
   .phx-form label {
@@ -323,7 +349,7 @@
 .maplibregl-popup-content {
   background: unset !important;
   box-shadow: unset !important;
-  border-radius: 4px;
+  border-radius: 12px;
   overflow: hidden;
   padding: 0 !important;
   display: flex;
@@ -407,7 +433,7 @@ select:not(.ts-ignore *) {
   position: absolute;
   right: 0.75rem;
   top: 50%;
-  color: #343a40;
+  color: #2a2e2c;
   opacity: 0.4;
   margin-top: -12px;
   line-height: 20px;
@@ -419,7 +445,7 @@ select:not(.ts-ignore *) {
 
 .plugin-dropdown_input.focus.dropdown-active .ts-control {
   box-shadow: none;
-  border: 1px solid #ced4da;
+  border: 1px solid #c1cac6;
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.075);
 }
 .plugin-dropdown_input .dropdown-input {
@@ -432,9 +458,9 @@ select:not(.ts-ignore *) {
   background: transparent;
 }
 .plugin-dropdown_input.focus ~ .ts-dropdown .dropdown-input {
-  border-color: #86b7fe;
+  border-color: #ff7900;
   outline: 0;
-  box-shadow: 0 0 0 0.25rem rgba(13, 110, 253, 0.25);
+  box-shadow: 0 0 0 0.25rem rgba(255, 121, 0, 0.25);
 }
 
 .ts-control > input {
@@ -482,7 +508,7 @@ select:not(.ts-ignore *) {
 }
 
 .ts-dropdown .selected {
-  color: #3b82f6 !important;
+  color: #ad4d00 !important;
 }
 
 .ts-dropdown input[type="checkbox"] {
@@ -500,7 +526,7 @@ select:not(.ts-ignore *) {
   vertical-align: middle;
   display: inline-block;
   padding: 0 5px;
-  border-left: 1px solid #dee2e6;
+  border-left: 1px solid #d9dfdd;
   border-radius: 0 2px 2px 0;
   box-sizing: border-box;
   margin-left: 5px;
@@ -531,7 +557,7 @@ select:not(.ts-ignore *) {
 .ts-dropdown,
 .ts-control,
 .ts-control input {
-  color: #343a40;
+  color: #2a2e2c;
   font-family: inherit;
   font-size: inherit;
   line-height: 1.5;
@@ -545,7 +571,7 @@ select:not(.ts-ignore *) {
 }
 
 .ts-control {
-  border: 1px solid #ced4da;
+  border: 1px solid #c1cac6;
   padding: 0.375rem 0.75rem;
   width: 100%;
   overflow: hidden;
@@ -580,12 +606,12 @@ select:not(.ts-ignore *) {
   cursor: pointer;
   margin: 0 3px 3px 0;
   padding: 1px 5px;
-  background: #efefef;
-  color: #343a40;
-  border: 0px solid #dee2e6;
+  background: #eceeeb;
+  color: #2a2e2c;
+  border: 0px solid #d9dfdd;
 }
 .ts-wrapper.multi .ts-control > div.active {
-  background: #0d6efd;
+  background: #2a2e2c;
   color: #fff;
   border: 0px solid rgba(0, 0, 0, 0);
 }
@@ -635,7 +661,7 @@ select:not(.ts-ignore *) {
 }
 .disabled .ts-control {
   opacity: 0.5;
-  background-color: #e9ecef;
+  background-color: #eceeeb;
 }
 .input-hidden .ts-control > input {
   opacity: 0;
@@ -692,13 +718,13 @@ select:not(.ts-ignore *) {
 .ts-dropdown .create:hover,
 .ts-dropdown .option:hover,
 .ts-dropdown .active {
-  background-color: #e9ecef;
-  color: #1e2125;
+  background-color: #eceeeb;
+  color: #2a2e2c;
 }
 .ts-dropdown .create:hover.create,
 .ts-dropdown .option:hover.create,
 .ts-dropdown .active.create {
-  color: #1e2125;
+  color: #2a2e2c;
 }
 .ts-dropdown .create {
   color: rgba(52, 58, 64, 0.5);
@@ -860,7 +886,7 @@ select:not(.ts-ignore *) {
   background: none;
 }
 .ts-wrapper:not(.form-select).single .ts-control {
-  background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3e%3cpath fill='none' stroke='%23343a40' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='M2 5l6 6 6-6'/%3e%3c/svg%3e");
+  background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3e%3cpath fill='none' stroke='%232a2e2c' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='M2 5l6 6 6-6'/%3e%3c/svg%3e");
   background-repeat: no-repeat;
   background-position: right 0.75rem center;
   background-size: 16px 12px;
@@ -900,7 +926,7 @@ select:not(.ts-ignore *) {
 }
 .tippy-box {
   position: relative;
-  background-color: #333;
+  background-color: #2a2e2c;
   color: #fff;
   border-radius: 4px;
   font-size: 14px;
@@ -953,7 +979,7 @@ select:not(.ts-ignore *) {
 .tippy-arrow {
   width: 16px;
   height: 16px;
-  color: #333;
+  color: #2a2e2c;
 }
 .tippy-arrow:before {
   content: "";
@@ -1538,4 +1564,46 @@ select:not(.ts-ignore *) {
   transform: translateY(-100%);
   opacity: 0;
   transition: inherit;
+}
+
+/**
+ * Brand overrides for a17t. These are intentionally outside of a layer (and
+ * doubly-specific), because a17t registers its color classes as utilities.
+ */
+.button.\~urge.\@high {
+  @apply bg-urge-500 text-white border-urge-500;
+}
+.button.\~urge.\@high:hover:not([disabled]),
+.button.\~urge.\@high:focus-visible:not([disabled]) {
+  background-color: #e66d00;
+  border-color: #e66d00;
+  filter: none;
+}
+
+/* Slate, rather than the darker text gray, is the brand's neutral fill */
+.\~neutral.\@high {
+  --color-fill-high: theme("colors.gray.400");
+}
+
+/* White text needs a deeper red than Dispatch itself */
+.chip.\~critical.\@high {
+  --color-fill-high: theme("colors.critical.600");
+  --color-content: #ffffff;
+}
+
+/* Ink on the brand's mid-tones is far more legible than white at chip sizes */
+.chip.\@high:not(.\~critical) {
+  --color-content: theme("colors.ink");
+}
+
+.nav-item svg {
+  @apply text-parchment;
+  stroke-width: 1.5;
+}
+.nav-item-active svg {
+  @apply text-urge-500;
+}
+
+::selection {
+  background-color: theme("colors.urge.200");
 }
