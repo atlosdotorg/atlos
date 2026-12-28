@@ -37,6 +37,7 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
      # Goes up with every saved change; `preview_show` is where on the site to see it
      |> assign_new(:preview_version, fn -> 0 end)
      |> assign_new(:preview_show, fn -> nil end)
+     |> assign_new(:preview_field, fn -> nil end)
      |> assign(:field_groups, Publishing.list_field_groups(assigns.project))
      |> assign_changeset(Publishing.change_settings(assigns.project))
      |> assign_check()}
@@ -132,7 +133,11 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
   # Fields aren't form inputs, because the ones that are folded away or don't match
   # the search aren't on the page, and saving the form would untick them
   def handle_event("toggle_field", %{"id" => id}, socket) do
-    save_fields(socket, toggle_in(chosen_fields(socket.assigns.settings), id))
+    field = socket.assigns.field_groups |> Enum.flat_map(& &1.fields) |> Enum.find(&(&1.id == id))
+
+    socket
+    |> assign(:preview_field, field && field.label)
+    |> save_fields(toggle_in(chosen_fields(socket.assigns.settings), id))
   end
 
   def handle_event("pick_group", %{"id" => id, "pick" => pick}, socket) do
@@ -812,6 +817,7 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
             data-size={@preview_size}
             data-version={@preview_version}
             data-show={@preview_show}
+            data-field={@preview_field}
             class={"relative border-y bg-gray-50 " <> if(@preview_size == "phone", do: "h-[clamp(18rem,calc(100vh-29rem),36rem)]", else: "aspect-[16/10]")}
           >
             <p class="absolute inset-0 flex items-center justify-center text-sm text-gray-500">

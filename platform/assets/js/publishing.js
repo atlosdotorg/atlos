@@ -3,8 +3,9 @@
 const SIZES = { phone: 390, desktop: 1280 };
 
 // Shows the public site beside the choices, and loads it again when they change.
-// The server says what changed with `data-version`, and with `data-show` where in the
-// site to see it: "intro", or the slug of an incident.
+// The server says that something changed with `data-version`, and with `data-show` where
+// in the site to see it: "intro", or the slug of an incident. `data-field` is the label
+// of the detail that was ticked.
 export const SitePreview = {
     mounted() {
         this.box = this.el.querySelector("[data-frame]");
@@ -35,19 +36,28 @@ export const SitePreview = {
         this.next = next;
         next.addEventListener("load", () => setTimeout(() => {
             if (this.next != next) return;
+            this.scroll(next);
             this.frame?.remove();
             this.frame = next;
             this.next = null;
-            // The details of the incident are what changed, and are below its photo. Not
-            // scrollIntoView, which would scroll this page too.
-            const body = next.contentDocument?.querySelector(".panel .body");
-            const details = body?.querySelector("dl");
-            if (details && !["", "intro"].includes(this.el.dataset.show || ""))
-                body.scrollTop += details.getBoundingClientRect().top - body.getBoundingClientRect().top - 90;
             next.style.opacity = "1";
         }, 350));
         this.box.append(next);
         this.fit();
+    },
+    // Keeps an open incident where it was, and brings the detail that changed into view.
+    // Not with scrollIntoView, which would scroll this page too.
+    scroll(next) {
+        const panel = frame => frame?.contentDocument?.querySelector(".open .panel .body");
+        const [body, before] = [panel(next), panel(this.frame)];
+        const details = body?.querySelector("dl");
+        if (!details) return;
+        const top = elem => elem.getBoundingClientRect().top - body.getBoundingClientRect().top;
+        if (before) body.scrollTop = before.scrollTop;
+        else if (this.el.dataset.show) body.scrollTop += top(details) - 90;
+        const row = Array.from(details.children).find(row => row.querySelector("dt")?.textContent == this.el.dataset.field);
+        if (row && (top(row) < 0 || top(row) + row.offsetHeight > body.clientHeight))
+            body.scrollTop += top(row) - (body.clientHeight - row.offsetHeight) / 2;
     },
     address() {
         const show = this.el.dataset.show;
@@ -102,7 +112,9 @@ export const SiteDownload = {
             this.timer = setInterval(() => {
                 if (document.cookie.split("; ").includes("publish_download=" + token)) {
                     finish("Download started.");
-                    document.getElementById("publish-online").open = true;
+                    const steps = document.getElementById("publish-online");
+                    steps.open = true;
+                    steps.scrollIntoView({ block: "nearest", behavior: "smooth" });
                 } else if (Date.now() - started > 10 * 60 * 1000) {
                     finish("This is taking a long time. Check your downloads, or try again.");
                 }
