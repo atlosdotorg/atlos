@@ -1601,7 +1601,7 @@ defmodule PlatformWeb.Components do
     ~H"""
     <article
       class="relative text-left overflow-visible"
-      x-data="filterMenu('left')"
+      x-data="filterMenu()"
       x-on:click.away="open = false"
       x-on:keydown.escape.window="close()"
       x-on:phx:update.window="place()"
@@ -1656,9 +1656,9 @@ defmodule PlatformWeb.Components do
         </button>
       </div>
       <div
-        class="absolute left-0 z-[10000] overflow-visible mt-2 w-96 max-w-[calc(100vw-1rem)] origin-top-left rounded-lg bg-white shadow-lg ring-1 ring-black ring-opacity-5 focus:outline-none"
+        class="absolute right-0 z-[10000] overflow-visible mt-2 w-96 max-w-[calc(100vw-1rem)] origin-top-right rounded-lg bg-white shadow-lg ring-1 ring-black ring-opacity-5 focus:outline-none"
         x-ref="menu"
-        x-bind:style="`left: ${shift}px`"
+        x-bind:style="`right: ${-shift}px`"
         role="menu"
         x-transition
         aria-orientation="vertical"
@@ -2932,11 +2932,11 @@ defmodule PlatformWeb.Components do
               <div
                 :if={custom_filters != [] and not Enum.member?(@exclude, :filters)}
                 id={"custom_filters_#{@active_project.id}"}
-                class="flex items-start gap-4 w-full"
+                class="flex items-start sm:justify-end gap-4 w-full"
                 x-show={"#{active_filters != %{}} || added.some(id => document.getElementById('project_attr_filter_' + id))"}
                 style={if active_filters == %{}, do: "display: none"}
               >
-                <div class="flex flex-wrap items-center gap-2 min-w-0 grow">
+                <div class="flex flex-wrap items-center sm:justify-end gap-2 min-w-0 grow sm:grow-0">
                   <%= for {attr, label} <- custom_filters do %>
                     <.attr_filter
                       id={"project_attr_filter_#{attr.name}"}
@@ -2950,7 +2950,7 @@ defmodule PlatformWeb.Components do
                 </div>
                 <button
                   type="button"
-                  class="h-8 shrink-0 text-sm text-gray-600 hover:text-gray-900"
+                  class="h-8 shrink-0 sm:order-first text-sm text-gray-600 hover:text-gray-900"
                   phx-click="clear_project_attribute_filters"
                   phx-page-loading
                   x-on:click="added = []; window.clearInputs($el.parentElement)"
