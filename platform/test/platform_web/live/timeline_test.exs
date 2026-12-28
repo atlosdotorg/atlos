@@ -87,6 +87,19 @@ defmodule PlatformWeb.MediaLive.TimelineTest do
     refute has_element?(view, "#timeline-selected-dates")
   end
 
+  test "colors incidents by project", %{conn: conn, user: user} do
+    project = project_fixture(%{color: "#4ade80"}, owner: user)
+
+    media_fixture(%{project_id: project.id, attr_description: "located incident"})
+    |> Ecto.Changeset.change(attr_geolocation: %Geo.Point{coordinates: {36.2, 49.9}, srid: 4326})
+    |> Platform.Repo.update!()
+
+    {:ok, view, _html} = live(conn, "/incidents?display=timeline&project_id=#{project.id}")
+
+    assert has_element?(view, "[data-timeline-row] [style='background-color: #4ade80']")
+    assert has_element?(view, "[data-timeline-incidents*='\"color\":\"#4ade80\"']")
+  end
+
   test "ignores malformed dates", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/incidents?display=timeline")
     render_hook(view, "filter_dates", %{"min" => "nonsense", "max" => ""})

@@ -277,7 +277,8 @@ export function createTimelineHook(defaultStyle, satelliteStyle) {
             // Larger than the dot itself, to make it easier to hit
             element.className = "group h-6 w-6 flex items-center justify-center cursor-pointer hover:z-10 data-[highlighted]:z-10";
             let pin = document.createElement("div");
-            pin.className = "h-4 w-4 rounded-full border-2 border-white bg-amber-500 shadow transition-transform group-hover:scale-150 group-data-[highlighted]:scale-150";
+            pin.className = "h-4 w-4 rounded-full border-2 border-white shadow transition-transform group-hover:scale-150 group-data-[highlighted]:scale-150";
+            pin.style.backgroundColor = incident.color;
             element.appendChild(pin);
             if (incident.time) {
                 let time = document.createElement("div");
@@ -349,7 +350,7 @@ export function createTimelineHook(defaultStyle, satelliteStyle) {
                         : incident.date !== "" && (this.activeDay === "" || incident.date < this.activeDay))
                     .map(incident => ({
                         type: "Feature",
-                        properties: { slug: incident.slug, active: incident.date === this.activeDay },
+                        properties: { slug: incident.slug, color: incident.color, active: incident.date === this.activeDay },
                         geometry: { type: "Point", coordinates: [incident.lon, incident.lat] }
                     }))
             };
@@ -363,7 +364,7 @@ export function createTimelineHook(defaultStyle, satelliteStyle) {
                 source: DOTS,
                 paint: {
                     "circle-radius": ["case", ["get", "active"], 6, 4],
-                    "circle-color": ["case", ["get", "active"], "#fbbf24", "#6b7280"],
+                    "circle-color": ["case", ["get", "active"], ["get", "color"], "#6b7280"],
                     "circle-opacity": ["case", ["get", "active"], 0.9, 0.45],
                     "circle-stroke-color": "#ffffff",
                     "circle-stroke-width": 1

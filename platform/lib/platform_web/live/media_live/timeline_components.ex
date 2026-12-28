@@ -205,7 +205,7 @@ defmodule PlatformWeb.MediaLive.TimelineComponents do
       data-label={if @date, do: Calendar.strftime(@date, "%a %-d %b %Y"), else: "No date yet"}
       class="group/day"
     >
-      <h3 class="sticky top-0 z-10 bg-gray-50 border-b px-4 py-2 text-sm flex items-baseline gap-2 border-l-4 border-l-transparent group-data-[active]/day:border-l-amber-400">
+      <h3 class="sticky top-0 z-10 bg-gray-50 border-b px-4 py-2 text-sm flex items-baseline gap-2 border-l-4 border-l-transparent group-data-[active]/day:border-l-urge-500">
         <%= if @date do %>
           <span class="font-semibold text-gray-900"><%= format_date(@date) %></span>
           <span class="text-gray-500"><%= Calendar.strftime(@date, "%A") %></span>
@@ -229,10 +229,13 @@ defmodule PlatformWeb.MediaLive.TimelineComponents do
       <.link
         navigate={"/incidents/#{@media.slug}"}
         data-timeline-row={@media.slug}
-        class="flex items-start gap-3 px-4 py-3 border-b hover:bg-gray-50 data-[highlighted]:bg-amber-50 transition-colors"
+        class="flex items-start gap-3 px-4 py-3 border-b hover:bg-gray-50 data-[highlighted]:bg-urge-50 transition-colors"
       >
         <%!-- Matches the incident's dot on the map; hollow if it isn't on the map --%>
-        <span class={"shrink-0 h-3 w-3 mt-1.5 rounded-full " <> if(@media.attr_geolocation, do: "bg-amber-500", else: "border-2 border-gray-300")} />
+        <span
+          class={"shrink-0 h-3 w-3 mt-1.5 rounded-full " <> if(@media.attr_geolocation, do: "", else: "border-2 border-gray-300")}
+          style={if @media.attr_geolocation, do: "background-color: #{color(@media)}"}
+        />
         <span class="shrink-0 w-11 font-mono text-sm text-gray-600 pt-0.5">
           <%= if @media.attr_time do %>
             <%= format_time(@media.attr_time) %>
@@ -296,6 +299,7 @@ defmodule PlatformWeb.MediaLive.TimelineComponents do
         slug: item.slug,
         date: item.date || "",
         time: item.time && format_time(item.time),
+        color: color(item),
         lat: lat,
         lon: lon
       }
@@ -321,6 +325,9 @@ defmodule PlatformWeb.MediaLive.TimelineComponents do
   defp describe_dates(min, max), do: "#{format_date(min)} – #{format_date(max)}"
 
   defp format_date(date), do: Calendar.strftime(date, "%-d %b %Y")
+
+  # The color of the incident's project, with the same fallback as the map view
+  defp color(%{display_color: color}), do: color || "#60a5fa"
 
   defp format_time(time), do: Calendar.strftime(time, "%H:%M")
 
