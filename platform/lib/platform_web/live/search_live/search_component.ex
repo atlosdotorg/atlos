@@ -177,10 +177,13 @@ defmodule PlatformWeb.SearchLive.SearchComponent do
                     clip-rule="evenodd"
                   />
                 </svg>
+                <%!-- LiveView 0.20.17 can't recover forms that target a component: the reconnect never completes,
+                and the page stops updating. This form is on every page, so skip form recovery. --%>
                 <form
                   phx-change="search"
                   phx-submit="search"
                   phx-target={@myself}
+                  phx-auto-recover="ignore"
                   phx-update="ignore"
                   id="globalsearch-form"
                 >
