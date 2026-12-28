@@ -34,7 +34,7 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
      |> assign_new(:open_groups, fn -> [] end)
      |> assign_new(:groups_showing_empty, fn -> [] end)
      |> assign_new(:field_search, fn -> "" end)
-     |> assign_new(:preview_size, fn -> "phone" end)
+     |> assign_new(:preview_size, fn -> "desktop" end)
      # Goes up with every saved change; `preview_show` is where on the site to see it
      |> assign_new(:preview_version, fn -> 0 end)
      |> assign_new(:preview_show, fn -> nil end)
@@ -103,18 +103,20 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
     end
   end
 
+  # The preview turns to the part of the site that the row is about
   def handle_event("open_row", %{"row" => row}, socket) do
-    socket = open_row(socket, row)
+    show =
+      case row do
+        "intro" -> "intro"
+        "details" -> socket.assigns.check.first_slug
+        _ -> "map"
+      end
 
-    if row == "intro" do
-      socket = assign(socket, :preview_show, "intro")
+    socket = socket |> open_row(row) |> assign(preview_show: show, preview_field: nil)
 
-      if socket.assigns.settings.intro_enabled,
-        do: {:noreply, update(socket, :preview_version, &(&1 + 1))},
-        else: save(socket, %{"intro_enabled" => true})
-    else
-      {:noreply, socket}
-    end
+    if row == "intro" and not socket.assigns.settings.intro_enabled,
+      do: save(socket, %{"intro_enabled" => true}),
+      else: {:noreply, update(socket, :preview_version, &(&1 + 1))}
   end
 
   # What couldn't be saved is given up, because it would be out of sight
@@ -313,6 +315,9 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
     |> Enum.join(" ")
   end
 
+  defp files_count(%{source_media: :files}, check), do: ", #{count(check.files, "file")}"
+  defp files_count(_, _), do: nil
+
   defp blank?(text), do: String.trim(text || "") == ""
 
   defp map_summary(:openfreemap), do: "OpenFreeMap: streets and places, free"
@@ -334,11 +339,11 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
     assigns = assign(assigns, :open, open?(assigns.page, assigns.name))
 
     ~H"""
-    <section id={"publish-#{@name}"} class="px-6 py-4 scroll-mt-6">
+    <section id={"publish-#{@name}"} class="px-5 py-3.5 scroll-mt-6">
       <div class="flex items-start gap-4">
-        <div class="grow min-w-0 xl:flex gap-6">
-          <h2 class="xl:w-36 flex-none text-sm font-medium text-gray-900"><%= @title %></h2>
-          <div class="grow min-w-0 mt-1 xl:mt-0 text-sm text-gray-600">
+        <div class="grow min-w-0">
+          <h2 class="text-sm font-medium text-gray-900"><%= @title %></h2>
+          <div class="mt-0.5 text-sm text-gray-600">
             <%= render_slot(@summary) %>
           </div>
         </div>
@@ -355,7 +360,7 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
           <%= row_button(@open, @page.changeset.valid?, @button) %>
         </button>
       </div>
-      <div :if={@open and not @direct} class="mt-3 xl:ml-[10.5rem]">
+      <div :if={@open and not @direct} class="mt-3">
         <%= render_slot(@inner_block) %>
         <button
           :if={@removable}
@@ -447,8 +452,8 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
         phx-target={@myself}
         class="mt-0.5 h-4 w-4 flex-none rounded border-gray-300 text-urge-600 focus:ring-urge-500"
       />
-      <span class="grow min-w-0 sm:flex gap-4">
-        <span class="block sm:w-56 flex-none text-gray-900 break-words"><%= @field.label %></span>
+      <span class="grow min-w-0">
+        <span class="block text-gray-900 break-words"><%= @field.label %></span>
         <span class="block min-w-0 truncate text-gray-500" title={@example}>
           <%= @example || "Not filled in" %>
         </span>
@@ -604,25 +609,160 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
       )
 
     ~H"""
-    <section class="flex flex-col lg:flex-row gap-8 my-8 items-start">
-      <div class="grow min-w-0 w-full">
-        <div class="mb-6 max-w-prose">
-          <p class="sec-head text-xl">Publish</p>
-          <p class="sec-subhead">
-            A public website of this project, for your own web host. Comments, history and the people who worked on it are never included.
-          </p>
+    <section class="my-8">
+      <div class="mb-5 max-w-prose">
+        <p class="sec-head text-xl">Publish</p>
+        <p class="sec-subhead">
+          A public website of this project, for your own web host. Comments, history and the people who worked on it are never included.
+        </p>
+      </div>
+
+      <%!-- Clipped rather than hidden, which would stop the preview from staying in view --%>
+      <div class="border rounded-lg shadow-sm bg-white overflow-clip">
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-3 px-5 py-3 border-b">
+          <div class="grow min-w-0 text-sm">
+            <p class="font-medium text-gray-900">
+              <span id="publish-count"><%= count(@check.incidents, "incident") %></span><%= files_count(
+                @settings,
+                @check
+              ) %>
+            </p>
+            <p :if={@ready} class="flex items-center gap-1 text-gray-500">
+              <Heroicons.check_circle mini class="h-4 w-4 flex-none text-green-600" />
+              Ready. No names of people on Atlos were found in the text.
+            </p>
+          </div>
+          <div
+            :if={@previewable}
+            class="flex rounded-lg bg-gray-100 p-1"
+            role="group"
+            aria-label="Preview size"
+          >
+            <button
+              :for={{size, label} <- [{"desktop", "Computer"}, {"phone", "Phone"}]}
+              type="button"
+              phx-click="preview_size"
+              phx-value-size={size}
+              phx-target={@myself}
+              aria-pressed={to_string(@preview_size == size)}
+              class={"text-sm px-3 py-1 rounded-md " <> if(@preview_size == size, do: "bg-white shadow-sm text-gray-900 font-medium", else: "text-gray-600 hover:text-gray-900")}
+            >
+              <%= label %>
+            </button>
+          </div>
+          <div class="flex gap-2">
+            <%= if @previewable do %>
+              <a
+                href={"/projects/#{@project.id}/publish/preview/"}
+                target="_blank"
+                class="base-button justify-center whitespace-nowrap"
+              >
+                <Heroicons.arrow_top_right_on_square
+                  mini
+                  class="-ml-0.5 mr-2 h-5 w-5 text-neutral-400"
+                /> Full preview
+              </a>
+            <% else %>
+              <button type="button" disabled class="base-button justify-center opacity-50">
+                Full preview
+              </button>
+            <% end %>
+            <%= if @ready do %>
+              <.form
+                for={%{}}
+                action={"/projects/#{@project.id}/publish/download"}
+                method="post"
+                id="publish-download"
+                phx-hook="SiteDownload"
+                phx-update="ignore"
+              >
+                <input type="hidden" name="token" value="" />
+                <button type="submit" class="button ~urge @high justify-center disabled:opacity-60">
+                  <Heroicons.arrow_down_tray mini class="-ml-0.5 mr-2 h-5 w-5 opacity-75" />
+                  <span data-label>Download</span>
+                </button>
+              </.form>
+            <% else %>
+              <button type="button" disabled class="button ~neutral @high justify-center opacity-50">
+                Download
+              </button>
+            <% end %>
+          </div>
         </div>
-        <.form
-          :let={f}
-          for={@changeset}
-          as={:settings}
-          id="publish-form"
-          phx-change="save"
-          phx-submit="save"
-          phx-target={@myself}
-          class="phx-form"
+
+        <ul
+          :if={not @ready or @check.misleading != [] or @check.left_out != []}
+          id="publish-checks"
+          class="text-sm flex flex-col gap-3 px-5 py-3 border-b bg-gray-50"
         >
-          <.card no_pad={true} class="border">
+          <li :if={not Settings.complete?(@settings)} class="flex gap-2">
+            <Heroicons.exclamation_circle mini class="h-5 w-5 flex-none text-amber-500" />
+            <span>
+              <a href="#publish-media" class="text-button">Choose whether to show the photos and videos</a>, then you can download. The preview leaves them out until you do.
+            </span>
+          </li>
+          <li :if={not @changeset.valid?} class="flex gap-2">
+            <Heroicons.exclamation_circle mini class="h-5 w-5 flex-none text-critical-500" />
+            Fix the problem marked in red. Your last change isn't saved yet.
+          </li>
+          <li :if={@check.incidents == 0} class="flex gap-2">
+            <Heroicons.exclamation_circle mini class="h-5 w-5 flex-none text-amber-500" />
+            No incidents match your choices yet.
+          </li>
+          <li :if={@check.mentions != []} class="flex gap-2">
+            <Heroicons.exclamation_circle mini class="h-5 w-5 flex-none text-critical-500" />
+            <div class="min-w-0">
+              <p>Some text names people on Atlos. Take the names out before you publish:</p>
+              <ul class="mt-1 text-gray-600 list-disc ml-4 max-h-48 overflow-y-auto">
+                <li :for={mention <- @check.mentions} class="break-words">
+                  <%= if mention.incident do %>
+                    <.link href={"/incidents/#{mention.incident}"} target="_blank" class="text-button">
+                        <%= mention.incident %>
+                      </.link>,
+                  <% end %>
+                  <%= mention.field %>: <span class="font-medium"><%= mention.name %></span>
+                </li>
+              </ul>
+              <button type="button" phx-click="recheck" phx-target={@myself} class="text-button mt-1">
+                Check again
+              </button>
+            </div>
+          </li>
+          <li :if={@check.misleading != []} class="flex gap-2">
+            <Heroicons.information_circle mini class="h-5 w-5 flex-none text-amber-500" />
+            <div>
+              <%= count(length(@check.misleading), "incident") %> marked “Deceptive or Misleading” will be published. The site doesn't show that mark, so make sure the description says it:
+              <span class="font-mono text-gray-600">
+                <%= @check.misleading |> Enum.map(& &1.display_id) |> Enum.join(", ") %>
+              </span>
+            </div>
+          </li>
+          <li :if={@check.left_out != []} class="flex gap-2">
+            <Heroicons.information_circle mini class="h-5 w-5 flex-none text-gray-400" />
+            <details class="min-w-0">
+              <summary class="cursor-pointer">
+                <%= count(length(@check.left_out), "file") %> will be left out
+              </summary>
+              <ul class="mt-1 text-gray-600 list-disc ml-4 max-h-48 overflow-y-auto">
+                <li :for={file <- @check.left_out}>
+                  <%= file.incident %>: <%= Exporter.reason(file.reason) %>
+                </li>
+              </ul>
+            </details>
+          </li>
+        </ul>
+
+        <div class="flex flex-col lg:flex-row">
+          <.form
+            :let={f}
+            for={@changeset}
+            as={:settings}
+            id="publish-form"
+            phx-change="save"
+            phx-submit="save"
+            phx-target={@myself}
+            class="phx-form flex-none w-full lg:w-[21rem] xl:w-[24rem]"
+          >
             <div class="divide-y">
               <.row name="incidents" title="Incidents" page={assigns}>
                 <:summary>
@@ -661,10 +801,7 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
                   checked={@settings.incident_scope == :by_status and @own_statuses}
                   label="Incidents with certain statuses"
                 />
-                <div
-                  :if={@settings.incident_scope == :by_status and @own_statuses}
-                  class="ml-7 mb-2 grid sm:grid-cols-2 gap-x-6"
-                >
+                <div :if={@settings.incident_scope == :by_status and @own_statuses} class="ml-7 mb-2">
                   <input type="hidden" name="settings[statuses][]" value="" />
                   <.choice
                     :for={status <- statuses()}
@@ -727,7 +864,7 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
 
               <.row name="media" title="Photos and videos" page={assigns} direct>
                 <:summary>
-                  <div class="inline-flex flex-wrap rounded-lg bg-gray-100 p-1 xl:-mt-1.5">
+                  <div class="inline-flex flex-wrap rounded-lg bg-gray-100 p-1 mt-1">
                     <.media_choice
                       value="files"
                       checked={@settings.source_media == :files}
@@ -757,7 +894,7 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
               <.row name="details" title="Details" page={assigns}>
                 <:summary>
                   <p :if={open?(assigns, "details")} class="text-gray-500">
-                    Beside each is an example from your incidents. The description, reference and source links are always shown.
+                    Under each is an example from your incidents. The description, reference and source links are always shown.
                   </p>
                   <p :if={not open?(assigns, "details") and @chosen == []}>
                     Only the description, reference and source links
@@ -765,7 +902,7 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
                   <ul
                     :if={not open?(assigns, "details") and @chosen != []}
                     id="publish-tags"
-                    class="flex flex-wrap gap-1.5"
+                    class="flex flex-wrap gap-1.5 mt-1"
                   >
                     <li
                       :for={field <- @chosen}
@@ -913,198 +1050,67 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
                 />
               </.row>
             </div>
-          </.card>
-        </.form>
-      </div>
+          </.form>
 
-      <%!-- `data-sticky` lets this stay in view; see the app's layout --%>
-      <aside
-        data-sticky
-        class="w-full lg:w-80 xl:w-[26rem] flex-none lg:sticky lg:top-6 lg:max-h-[calc(100vh-3rem)] lg:overflow-y-auto"
-      >
-        <.card class="border overflow-hidden" no_pad={true}>
-          <div class="flex items-center justify-between gap-2 px-5 py-3">
-            <p class="sec-head">Your site</p>
-            <div :if={@previewable} class="flex gap-1" role="group" aria-label="Preview size">
-              <button
-                :for={{size, label} <- [{"phone", "Phone"}, {"desktop", "Computer"}]}
-                type="button"
-                phx-click="preview_size"
-                phx-value-size={size}
-                phx-target={@myself}
-                aria-pressed={to_string(@preview_size == size)}
-                class={"text-sm px-2 py-1 rounded-md " <> if(@preview_size == size, do: "bg-gray-100 text-gray-900 font-medium", else: "text-gray-500 hover:text-gray-900")}
-              >
-                <%= label %>
-              </button>
-            </div>
-          </div>
+          <%!-- `data-sticky` lets this stay in view; see the app's layout --%>
           <div
-            :if={@previewable}
-            id="publish-live"
-            phx-hook="SitePreview"
-            data-src={"/projects/#{@project.id}/publish/preview/"}
-            data-size={@preview_size}
-            data-version={@preview_version}
-            data-show={@preview_show}
-            data-field={@preview_field}
-            class={"relative border-y bg-gray-50 " <> if(@preview_size == "phone", do: "h-[clamp(18rem,calc(100vh-29rem),36rem)]", else: "aspect-[16/10]")}
+            data-sticky
+            class="order-first lg:order-none grow min-w-0 bg-gray-100 border-b lg:border-b-0 lg:border-l"
           >
-            <p class="absolute inset-0 flex items-center justify-center text-sm text-gray-500">
-              Loading your site…
-            </p>
             <div
-              id="publish-live-frame"
-              data-frame
-              phx-update="ignore"
-              class="absolute inset-0 overflow-hidden"
+              :if={@previewable}
+              id="publish-live"
+              phx-hook="SitePreview"
+              data-src={"/projects/#{@project.id}/publish/preview/"}
+              data-size={@preview_size}
+              data-version={@preview_version}
+              data-show={@preview_show}
+              data-field={@preview_field}
+              class={"relative lg:sticky lg:top-0 max-h-screen " <> if(@preview_size == "phone", do: "h-[40rem]", else: "aspect-[4/3]")}
             >
+              <p class="absolute inset-0 flex items-center justify-center text-sm text-gray-500">
+                Loading your site…
+              </p>
+              <div
+                id="publish-live-frame"
+                data-frame
+                phx-update="ignore"
+                class="absolute inset-0 overflow-hidden"
+              >
+              </div>
             </div>
-          </div>
-          <div
-            :if={not @previewable}
-            class="border-y bg-gray-50 h-48 px-8 flex items-center justify-center text-center text-sm text-gray-500"
-          >
-            Your site shows up here once the points below are sorted out.
-          </div>
-
-          <div class="p-5">
-            <p class="font-medium text-gray-900">
-              <span id="publish-count"><%= count(@check.incidents, "incident") %></span><%= if @settings.source_media ==
-                                                                                                 :files,
-                                                                                               do:
-                                                                                                 ", #{count(@check.files, "file")}" %>
+            <p
+              :if={not @previewable}
+              class="h-48 lg:h-full px-8 flex items-center justify-center text-center text-sm text-gray-500"
+            >
+              Your site shows up here once the points above are sorted out.
             </p>
-
-            <ul class="mt-2 text-sm flex flex-col gap-3" id="publish-checks">
-              <li :if={not Settings.complete?(@settings)} class="flex gap-2">
-                <Heroicons.exclamation_circle mini class="h-5 w-5 flex-none text-amber-500" />
-                <span>
-                  <a href="#publish-media" class="text-button">Choose whether to show the photos and videos</a>, then you can download. The preview leaves them out until you do.
-                </span>
-              </li>
-              <li :if={not @changeset.valid?} class="flex gap-2">
-                <Heroicons.exclamation_circle mini class="h-5 w-5 flex-none text-critical-500" />
-                Fix the problem marked in red. Your last change isn't saved yet.
-              </li>
-              <li :if={@check.incidents == 0} class="flex gap-2">
-                <Heroicons.exclamation_circle mini class="h-5 w-5 flex-none text-amber-500" />
-                No incidents match your choices yet.
-              </li>
-              <li :if={@check.mentions != []} class="flex gap-2">
-                <Heroicons.exclamation_circle mini class="h-5 w-5 flex-none text-critical-500" />
-                <div class="min-w-0">
-                  <p>Some text names people on Atlos. Take the names out before you publish:</p>
-                  <ul class="mt-1 text-gray-600 list-disc ml-4 max-h-48 overflow-y-auto">
-                    <li :for={mention <- @check.mentions} class="break-words">
-                      <%= if mention.incident do %>
-                        <.link
-                          href={"/incidents/#{mention.incident}"}
-                          target="_blank"
-                          class="text-button"
-                        >
-                        <%= mention.incident %>
-                      </.link>,
-                      <% end %>
-                      <%= mention.field %>: <span class="font-medium"><%= mention.name %></span>
-                    </li>
-                  </ul>
-                  <button
-                    type="button"
-                    phx-click="recheck"
-                    phx-target={@myself}
-                    class="text-button mt-1"
-                  >
-                    Check again
-                  </button>
-                </div>
-              </li>
-              <li :if={@check.misleading != []} class="flex gap-2">
-                <Heroicons.information_circle mini class="h-5 w-5 flex-none text-amber-500" />
-                <div>
-                  <%= count(length(@check.misleading), "incident") %> marked “Deceptive or Misleading” will be published. The site doesn't show that mark, so make sure the description says it:
-                  <span class="font-mono text-gray-600">
-                    <%= @check.misleading |> Enum.map(& &1.display_id) |> Enum.join(", ") %>
-                  </span>
-                </div>
-              </li>
-              <li :if={@check.left_out != []} class="flex gap-2">
-                <Heroicons.information_circle mini class="h-5 w-5 flex-none text-gray-400" />
-                <details class="min-w-0">
-                  <summary class="cursor-pointer">
-                    <%= count(length(@check.left_out), "file") %> will be left out
-                  </summary>
-                  <ul class="mt-1 text-gray-600 list-disc ml-4 max-h-48 overflow-y-auto">
-                    <li :for={file <- @check.left_out}>
-                      <%= file.incident %>: <%= Exporter.reason(file.reason) %>
-                    </li>
-                  </ul>
-                </details>
-              </li>
-              <li :if={@ready} class="flex gap-2">
-                <Heroicons.check_circle mini class="h-5 w-5 flex-none text-green-600" />
-                Ready. No names of people on Atlos were found in the text.
-              </li>
-            </ul>
-
-            <div class="mt-5 grid grid-cols-2 gap-2 items-start">
-              <%= if @previewable do %>
-                <a
-                  href={"/projects/#{@project.id}/publish/preview/"}
-                  target="_blank"
-                  class="base-button justify-center whitespace-nowrap !px-2"
-                >
-                  <Heroicons.arrow_top_right_on_square
-                    mini
-                    class="-ml-0.5 mr-2 h-5 w-5 text-neutral-400"
-                  /> Full preview
-                </a>
-              <% else %>
-                <button type="button" disabled class="base-button justify-center opacity-50">
-                  Full preview
-                </button>
-              <% end %>
-              <%= if @ready do %>
-                <.form
-                  for={%{}}
-                  action={"/projects/#{@project.id}/publish/download"}
-                  method="post"
-                  id="publish-download"
-                  phx-hook="SiteDownload"
-                  phx-update="ignore"
-                >
-                  <input type="hidden" name="token" value="" />
-                  <button
-                    type="submit"
-                    class="button ~urge @high justify-center w-full disabled:opacity-60"
-                  >
-                    <Heroicons.arrow_down_tray mini class="-ml-0.5 mr-2 h-5 w-5 opacity-75" />
-                    <span data-label>Download</span>
-                  </button>
-                  <p data-status role="status" class="text-sm text-gray-500 mt-2 empty:hidden"></p>
-                </.form>
-              <% else %>
-                <button type="button" disabled class="button ~neutral @high justify-center opacity-50">
-                  Download
-                </button>
-              <% end %>
-            </div>
-            <p class="text-sm text-gray-500 mt-3">
-              Only project owners can see the preview. Nothing is public until you put the download online yourself.
-            </p>
-            <details id="publish-online" class="text-sm mt-3">
-              <summary class="text-button cursor-pointer">How to put it online</summary>
-              <ol class="list-decimal ml-5 mt-2 flex flex-col gap-1 text-gray-600">
-                <li>Unzip the download.</li>
-                <li>
-                  Upload everything in its “site” folder to a web host, such as Netlify, Cloudflare Pages, GitHub Pages or your own server.
-                </li>
-                <li>To update the site later, download it again and replace the old files.</li>
-              </ol>
-            </details>
           </div>
-        </.card>
-      </aside>
+        </div>
+
+        <div class="px-5 py-3 border-t text-sm text-gray-500">
+          <p>
+            Only project owners can see the preview. Nothing is public until you put the download online yourself.
+          </p>
+          <details id="publish-online" class="mt-1">
+            <summary class="text-button cursor-pointer">How to put it online</summary>
+            <p
+              id="publish-download-status"
+              phx-update="ignore"
+              role="status"
+              class="mt-2 font-medium text-gray-900 empty:hidden"
+            >
+            </p>
+            <ol class="list-decimal ml-5 mt-2 flex flex-col gap-1 text-gray-600">
+              <li>Unzip the download.</li>
+              <li>
+                Upload everything in its “site” folder to a web host, such as Netlify, Cloudflare Pages, GitHub Pages or your own server.
+              </li>
+              <li>To update the site later, download it again and replace the old files.</li>
+            </ol>
+          </details>
+        </div>
+      </div>
     </section>
     """
   end

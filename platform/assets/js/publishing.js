@@ -1,21 +1,27 @@
 // The Publish page; see PublishComponent
 
-const SIZES = { phone: 430, desktop: 1280 };
+const SIZES = { phone: 390, desktop: 1280 };
 
 // Shows the public site beside the choices, and loads it again when they change.
 // The server says that something changed with `data-version`, and with `data-show` where
-// in the site to see it: "intro", or the slug of an incident. `data-field` is the label
+// in the site to see it: "intro", "map", or the slug of an incident. `data-field` is the label
 // of the detail that was ticked.
 export const SitePreview = {
     mounted() {
         this.box = this.el.querySelector("[data-frame]");
         this.version = this.el.dataset.version;
+        this.size = this.el.dataset.size;
         this.resizer = new ResizeObserver(() => this.fit());
         this.resizer.observe(this.box);
         this.load();
     },
     updated() {
         this.fit();
+        if (this.el.dataset.size != this.size) {
+            // The map fits itself to the screen only when it loads
+            this.size = this.el.dataset.size;
+            this.load();
+        }
         if (this.el.dataset.version == this.version) return;
         this.version = this.el.dataset.version;
         clearTimeout(this.timer);
@@ -63,6 +69,7 @@ export const SitePreview = {
         const show = this.el.dataset.show;
         const now = this.frame?.contentWindow?.location.hash || "";
         if (show == "intro") return "";
+        if (show == "map") return "#/map";
         // Stays with an incident that is open already
         if (show && !/^#\/\w+\/[^?]/.test(now)) return "#/cards/" + encodeURIComponent(show);
         return now;
@@ -75,7 +82,7 @@ export const SitePreview = {
         for (const frame of this.box.querySelectorAll("iframe")) {
             frame.style.width = width + "px";
             frame.style.left = phone ? (this.box.clientWidth - width) / 2 + "px" : "0";
-            frame.style.height = this.box.clientHeight / scale + "px";
+            frame.style.height = (phone ? Math.min(844, this.box.clientHeight) : this.box.clientHeight / scale) + "px";
             frame.style.transform = `scale(${scale})`;
             frame.style.transformOrigin = "0 0";
         }
@@ -88,7 +95,7 @@ export const SiteDownload = {
     mounted() {
         const button = this.el.querySelector("button");
         const label = button.querySelector("[data-label]");
-        const status = this.el.querySelector("[data-status]");
+        const status = document.getElementById("publish-download-status");
         const ready = label.textContent;
 
         const finish = message => {
