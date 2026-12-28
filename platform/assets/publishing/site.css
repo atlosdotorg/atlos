@@ -245,4 +245,6 @@ a.row:hover, .row.selected { background: var(--parchment); }
     .round.previous, .round.next { top: auto; bottom: 10px; }
 }
 
+@media (max-width: 760px) and (max-height: 560px) { [data-view=map] .strip { display: none; } }
+
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

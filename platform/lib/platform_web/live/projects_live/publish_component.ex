@@ -29,7 +29,8 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
      |> assign_new(:choice_search, fn -> "" end)
      |> assign_new(:choices, fn -> nil end)
      |> assign_new(:own_statuses, fn -> own_statuses?(assigns.project) end)
-     |> assign_new(:open_extras, fn -> [] end)
+     # The one row that is open for changing
+     |> assign_new(:open, fn -> nil end)
      |> assign_new(:open_groups, fn -> [] end)
      |> assign_new(:groups_showing_empty, fn -> [] end)
      |> assign_new(:field_search, fn -> "" end)
@@ -102,24 +103,38 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
     end
   end
 
-  def handle_event("open_extra", %{"extra" => extra}, socket) do
-    socket =
-      socket
-      |> update(:open_extras, &Enum.uniq([extra | &1]))
-      |> assign(:preview_show, if(extra == "intro", do: "intro"))
+  def handle_event("open_row", %{"row" => row}, socket) do
+    socket = open_row(socket, row)
 
-    if extra == "intro", do: save(socket, %{"intro_enabled" => true}), else: {:noreply, socket}
+    if row == "intro" do
+      socket = assign(socket, :preview_show, "intro")
+
+      if socket.assigns.settings.intro_enabled,
+        do: {:noreply, update(socket, :preview_version, &(&1 + 1))},
+        else: save(socket, %{"intro_enabled" => true})
+    else
+      {:noreply, socket}
+    end
   end
 
-  def handle_event("close_extra", %{"extra" => extra}, socket) do
-    socket = update(socket, :open_extras, &List.delete(&1, extra))
+  # What couldn't be saved is given up, because it would be out of sight
+  def handle_event("close_row", _params, socket) do
+    {:noreply,
+     socket
+     |> open_row(nil)
+     |> assign_changeset(Publishing.change_settings(socket.assigns.project))}
+  end
 
-    case extra do
-      # What was written stays, in case it's added again
-      "intro" -> save(socket, %{"intro_enabled" => false})
-      "corrections" -> save(socket, %{"corrections_contact" => ""})
-      "map" -> {:noreply, socket}
-    end
+  # What was written stays, in case it's added again
+  def handle_event("remove", %{"row" => "intro"}, socket) do
+    socket
+    |> open_row(nil)
+    |> assign(:preview_show, nil)
+    |> save(%{"intro_enabled" => false})
+  end
+
+  def handle_event("remove", %{"row" => "corrections"}, socket) do
+    socket |> open_row(nil) |> save(%{"corrections_contact" => ""})
   end
 
   def handle_event("toggle_group", %{"id" => id}, socket) do
@@ -164,6 +179,9 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
   def handle_event("preview_size", %{"size" => size}, socket) when size in ["phone", "desktop"] do
     {:noreply, assign(socket, :preview_size, size)}
   end
+
+  defp open_row(socket, row),
+    do: assign(socket, open: row, field_search: "", choice_search: "")
 
   defp edits_intro?(%{"_target" => ["settings", "intro_" <> _]}), do: true
   defp edits_intro?(_event), do: false
@@ -241,10 +259,22 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
 
   defp statuses(), do: Attribute.options(Attribute.get_attribute(:status))
 
-  defp ready?(settings, check, changeset) do
-    changeset.valid? and Settings.complete?(settings) and check.mentions == [] and
-      check.incidents > 0
+  # The preview shows what is saved, so it can go on while a change has a problem
+  defp previewable?(check), do: check.mentions == [] and check.incidents > 0
+
+  defp ready?(settings, check, changeset),
+    do: previewable?(check) and changeset.valid? and Settings.complete?(settings)
+
+  # A row with a problem can't be closed by opening another
+  defp open?(page, row) do
+    page.open == row or
+      Enum.any?(page.changeset.errors, fn {field, _} -> field in row_fields(row) end)
   end
+
+  defp row_fields("intro"), do: [:intro_headline, :intro_text]
+  defp row_fields("corrections"), do: [:corrections_contact]
+  defp row_fields("map"), do: [:map_provider, :map_style_url]
+  defp row_fields(_), do: []
 
   defp example(nil), do: nil
 
@@ -259,71 +289,111 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
   defp count(1, word), do: "1 #{word}"
   defp count(n, word), do: "#{Formatter.format_number(n)} #{word}s"
 
+  defp incidents_summary(%{incident_scope: :all}, _, n),
+    do: "#{count(n, "incident")}, finished or not"
+
+  defp incidents_summary(%{incident_scope: :selected}, _, n),
+    do: "#{count(n, "incident")} you picked"
+
+  defp incidents_summary(_, false, n), do: count(n, "completed incident")
+  defp incidents_summary(%{statuses: []}, true, _), do: "No statuses chosen"
+
+  defp incidents_summary(%{statuses: statuses}, true, n),
+    do: "#{count(n, "incident")}: #{statuses |> Enum.reject(&(&1 == "")) |> Enum.join(", ")}"
+
+  # Said whether or not the row is open, so that nobody has to go looking for it
+  defp personal_summary(personal, chosen) do
+    {added, held} = Enum.split_with(personal, &(&1.id in chosen))
+
+    [
+      held != [] && "#{length(held)} held back for showing personal information.",
+      added != [] && "#{length(added)} showing personal information will be published."
+    ]
+    |> Enum.filter(& &1)
+    |> Enum.join(" ")
+  end
+
+  defp blank?(text), do: String.trim(text || "") == ""
+
   defp map_summary(:openfreemap), do: "OpenFreeMap: streets and places, free"
   defp map_summary(:custom), do: "Your own provider"
   defp map_summary(:outline), do: "Country outlines only"
 
-  attr(:id, :string, required: true)
-  attr(:number, :integer, required: true)
+  attr(:name, :string, required: true)
   attr(:title, :string, required: true)
-  attr(:subtitle, :string, default: nil)
-  attr(:unanswered, :boolean, default: false)
-  slot(:inner_block, required: true)
+  attr(:page, :map, required: true)
+  attr(:button, :string, default: "Change")
+  attr(:removable, :boolean, default: false)
+  # Set right there, with nothing to open
+  attr(:direct, :boolean, default: false)
+  slot(:summary, required: true)
+  slot(:inner_block)
 
-  defp step(assigns) do
+  # One thing the owner can decide: what it is set to now and, when open, how to change it
+  defp row(assigns) do
+    assigns = assign(assigns, :open, open?(assigns.page, assigns.name))
+
     ~H"""
-    <section id={@id} class="p-6 flex gap-4 scroll-mt-6">
-      <span
-        class="flex-none h-7 w-7 rounded-full bg-urge-50 text-urge-700 text-sm font-medium flex items-center justify-center"
-        aria-hidden="true"
-      >
-        <%= @number %>
-      </span>
-      <div class="grow min-w-0">
-        <h2 class="text-lg font-medium text-gray-900">
-          <%= @title %>
-          <span :if={@unanswered} class="chip ~yellow inline-block text-xs align-middle ml-1">
-            Choose one
-          </span>
-        </h2>
-        <p :if={@subtitle} class="text-sm text-gray-500"><%= @subtitle %></p>
-        <div class="mt-3"><%= render_slot(@inner_block) %></div>
+    <section id={"publish-#{@name}"} class="px-6 py-4 scroll-mt-6">
+      <div class="flex items-start gap-4">
+        <div class="grow min-w-0 xl:flex gap-6">
+          <h2 class="xl:w-36 flex-none text-sm font-medium text-gray-900"><%= @title %></h2>
+          <div class="grow min-w-0 mt-1 xl:mt-0 text-sm text-gray-600">
+            <%= render_slot(@summary) %>
+          </div>
+        </div>
+        <button
+          :if={not @direct}
+          type="button"
+          phx-click={if(@open, do: "close_row", else: "open_row")}
+          phx-value-row={@name}
+          phx-target={@page.myself}
+          aria-expanded={to_string(@open)}
+          aria-label={"#{row_button(@open, @page.changeset.valid?, @button)}: #{@title}"}
+          class="text-button flex-none text-sm"
+        >
+          <%= row_button(@open, @page.changeset.valid?, @button) %>
+        </button>
+      </div>
+      <div :if={@open and not @direct} class="mt-3 xl:ml-[10.5rem]">
+        <%= render_slot(@inner_block) %>
+        <button
+          :if={@removable}
+          type="button"
+          phx-click="remove"
+          phx-value-row={@name}
+          phx-target={@page.myself}
+          class="text-button text-sm mt-3"
+        >
+          Remove
+        </button>
       </div>
     </section>
     """
   end
 
-  attr(:name, :string, required: true)
-  attr(:title, :string, required: true)
-  attr(:summary, :string, required: true)
-  attr(:open, :boolean, required: true)
-  attr(:open_label, :string, default: "Add")
-  attr(:close_label, :string, default: "Remove")
-  attr(:myself, :any, required: true)
-  slot(:inner_block, required: true)
+  defp row_button(false, _, label), do: label
+  defp row_button(true, true, _), do: "Done"
+  defp row_button(true, false, _), do: "Cancel"
 
-  defp extra(assigns) do
+  attr(:value, :string, required: true)
+  attr(:checked, :boolean, required: true)
+  attr(:label, :string, required: true)
+
+  defp media_choice(assigns) do
     ~H"""
-    <div id={"publish-extra-#{@name}"} class="py-4 first:pt-0 last:pb-0">
-      <div class="flex items-center justify-between gap-4">
-        <div class="min-w-0">
-          <p class="text-sm font-medium text-gray-900"><%= @title %></p>
-          <p class="text-sm text-gray-500"><%= @summary %></p>
-        </div>
-        <button
-          type="button"
-          phx-click={if(@open, do: "close_extra", else: "open_extra")}
-          phx-value-extra={@name}
-          phx-target={@myself}
-          aria-expanded={to_string(@open)}
-          aria-label={"#{if(@open, do: @close_label, else: @open_label)}: #{@title}"}
-          class={if(@open, do: "text-button flex-none text-sm", else: "base-button flex-none")}
-        >
-          <%= if @open, do: @close_label, else: @open_label %>
-        </button>
-      </div>
-      <div :if={@open} class="mt-3"><%= render_slot(@inner_block) %></div>
-    </div>
+    <label class="!flex !mt-0 cursor-pointer !font-normal">
+      <input
+        type="radio"
+        name="settings[source_media]"
+        value={@value}
+        checked={@checked}
+        class="sr-only peer"
+      />
+      <span class="px-3 py-1.5 rounded-md text-sm text-gray-600 hover:text-gray-900 peer-checked:bg-white peer-checked:text-gray-900 peer-checked:font-medium peer-checked:shadow-sm peer-focus-visible:ring-2 peer-focus-visible:ring-urge-500">
+        <%= @label %>
+      </span>
+    </label>
     """
   end
 
@@ -350,7 +420,7 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
         <span :if={@count} class="text-gray-500 ml-1 tabular-nums">
           <%= Formatter.format_number(@count) %>
         </span>
-        <span :if={@hint} class="block text-gray-500"><%= @hint %></span>
+        <span :if={@hint && @checked} class="block text-gray-500"><%= @hint %></span>
       </span>
     </label>
     """
@@ -523,7 +593,15 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
   end
 
   def render(assigns) do
-    assigns = assign(assigns, :ready, ready?(assigns.settings, assigns.check, assigns.changeset))
+    assigns =
+      assign(assigns,
+        ready: ready?(assigns.settings, assigns.check, assigns.changeset),
+        previewable: previewable?(assigns.check),
+        chosen:
+          assigns.field_groups
+          |> Enum.flat_map(& &1.fields)
+          |> Enum.filter(&(&1.id in chosen_fields(assigns.settings)))
+      )
 
     ~H"""
     <section class="flex flex-col lg:flex-row gap-8 my-8 items-start">
@@ -531,7 +609,7 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
         <div class="mb-6 max-w-prose">
           <p class="sec-head text-xl">Publish</p>
           <p class="sec-subhead">
-            Make a public website from this project, to put on your own web host. Comments, history and the people who worked on it are never included. Your choices save as you go.
+            A public website of this project, for your own web host. Comments, history and the people who worked on it are never included.
           </p>
         </div>
         <.form
@@ -546,7 +624,21 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
         >
           <.card no_pad={true} class="border">
             <div class="divide-y">
-              <.step id="publish-incidents" number={1} title="Which incidents do you want to publish?">
+              <.row name="incidents" title="Incidents" page={assigns}>
+                <:summary>
+                  <p class="text-gray-900">
+                    <%= incidents_summary(@settings, @own_statuses, @check.incidents) %>
+                  </p>
+                  <p
+                    :if={@check.personal_information != [] and not open?(assigns, "incidents")}
+                    class="mt-1 text-amber-800"
+                  >
+                    <%= personal_summary(
+                      @check.personal_information,
+                      @settings.personal_information_incident_ids
+                    ) %>
+                  </p>
+                </:summary>
                 <.choice
                   name="settings[incident_scope]"
                   value="completed"
@@ -554,6 +646,14 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
                   label="Completed incidents"
                   count={Map.get(@check.status_counts, "Completed", 0)}
                   hint="The ones your team has finished checking."
+                />
+                <.choice
+                  name="settings[incident_scope]"
+                  value="all"
+                  checked={@settings.incident_scope == :all}
+                  label="Every incident"
+                  count={@check.status_counts |> Map.values() |> Enum.sum()}
+                  hint="Including unfinished ones. Hidden and deleted incidents still stay out."
                 />
                 <.choice
                   name="settings[incident_scope]"
@@ -576,14 +676,6 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
                     count={Map.get(@check.status_counts, status, 0)}
                   />
                 </div>
-                <.choice
-                  name="settings[incident_scope]"
-                  value="all"
-                  checked={@settings.incident_scope == :all}
-                  label="Every incident"
-                  count={@check.status_counts |> Map.values() |> Enum.sum()}
-                  hint="Including unfinished ones. Hidden and deleted incidents still stay out."
-                />
                 <.choice
                   name="settings[incident_scope]"
                   value="selected"
@@ -631,36 +723,68 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
                     />
                   </div>
                 </div>
-              </.step>
+              </.row>
 
-              <.step
-                id="publish-media"
-                number={2}
-                title="Do you want to show the photos and videos?"
-                unanswered={is_nil(@settings.source_media)}
-              >
-                <.choice
-                  name="settings[source_media]"
-                  value="files"
-                  checked={@settings.source_media == :files}
-                  label="Yes, put them on the site"
-                  hint="Location and device details are removed first. You're responsible for the right to publish them."
-                />
-                <.choice
-                  name="settings[source_media]"
-                  value="links"
-                  checked={@settings.source_media == :links}
-                  label="No, only link to where they came from"
-                  hint="A link stops working if the original is taken down."
-                />
-              </.step>
+              <.row name="media" title="Photos and videos" page={assigns} direct>
+                <:summary>
+                  <div class="inline-flex flex-wrap rounded-lg bg-gray-100 p-1 xl:-mt-1.5">
+                    <.media_choice
+                      value="files"
+                      checked={@settings.source_media == :files}
+                      label="Show them"
+                    />
+                    <.media_choice
+                      value="links"
+                      checked={@settings.source_media == :links}
+                      label="Only link to them"
+                    />
+                  </div>
+                  <span
+                    :if={is_nil(@settings.source_media)}
+                    class="chip ~yellow inline-block text-xs align-middle ml-1"
+                  >
+                    Choose one
+                  </span>
+                  <p :if={@settings.source_media == :files} class="mt-2 text-gray-500">
+                    Location and device details are removed first. You're responsible for the right to publish them.
+                  </p>
+                  <p :if={@settings.source_media == :links} class="mt-2 text-gray-500">
+                    A link stops working if the original is taken down.
+                  </p>
+                </:summary>
+              </.row>
 
-              <.step
-                id="publish-details"
-                number={3}
-                title="What should readers see about each incident?"
-                subtitle="Beside each is an example from your incidents. The description, reference and source links are always shown."
-              >
+              <.row name="details" title="Details" page={assigns}>
+                <:summary>
+                  <p :if={open?(assigns, "details")} class="text-gray-500">
+                    Beside each is an example from your incidents. The description, reference and source links are always shown.
+                  </p>
+                  <p :if={not open?(assigns, "details") and @chosen == []}>
+                    Only the description, reference and source links
+                  </p>
+                  <ul
+                    :if={not open?(assigns, "details") and @chosen != []}
+                    id="publish-tags"
+                    class="flex flex-wrap gap-1.5"
+                  >
+                    <li
+                      :for={field <- @chosen}
+                      class="inline-flex items-center max-w-full rounded-md bg-gray-100 text-gray-900 pl-2"
+                    >
+                      <span class="truncate"><%= field.label %></span>
+                      <button
+                        type="button"
+                        phx-click="toggle_field"
+                        phx-value-id={field.id}
+                        phx-target={@myself}
+                        aria-label={"Leave out #{field.label}"}
+                        class="p-1 text-gray-400 hover:text-gray-900"
+                      >
+                        <Heroicons.x_mark mini class="h-4 w-4" />
+                      </button>
+                    </li>
+                  </ul>
+                </:summary>
                 <input
                   :if={many_fields?(@field_groups)}
                   type="search"
@@ -683,105 +807,111 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
                     No attributes match your search.
                   </p>
                 </div>
-              </.step>
+              </.row>
 
-              <section id="publish-extras" class="p-6 pl-[4.25rem]">
-                <h2 class="text-lg font-medium text-gray-900 mb-4">Optional extras</h2>
-                <div class="divide-y">
-                  <.extra
-                    name="intro"
-                    title="Introduction"
-                    summary="A headline and a few words that readers see first."
-                    open={@settings.intro_enabled}
-                    myself={@myself}
-                  >
-                    <div class="flex flex-col gap-4">
-                      <div>
-                        <%= label(f, :intro_headline, "Headline") %>
-                        <%= text_input(f, :intro_headline,
-                          placeholder: @project.name,
-                          phx_debounce: "600",
-                          class: "mt-1"
-                        ) %>
-                        <.problem form={f} field={:intro_headline} />
-                      </div>
-                      <div>
-                        <%= label(f, :intro_text, "Text") %>
-                        <%= textarea(f, :intro_text,
-                          placeholder: @project.description,
-                          rows: 4,
-                          phx_debounce: "600",
-                          class: "mt-1"
-                        ) %>
-                        <.problem form={f} field={:intro_text} />
-                      </div>
-                    </div>
-                  </.extra>
-
-                  <.extra
-                    name="corrections"
-                    title="“Report a correction” link"
-                    summary="Tells readers where to write if something is wrong."
-                    open={
-                      "corrections" in @open_extras or @settings.corrections_contact not in [nil, ""]
-                    }
-                    myself={@myself}
-                  >
-                    <%= text_input(f, :corrections_contact,
-                      placeholder: "corrections@example.org or https://…",
-                      "aria-label": "Where to report corrections",
-                      phx_debounce: "blur"
+              <.row
+                name="intro"
+                title="Introduction"
+                page={assigns}
+                button={if(@settings.intro_enabled, do: "Change", else: "Add")}
+                removable
+              >
+                <:summary>
+                  <p :if={@settings.intro_enabled} class="text-gray-900 truncate">
+                    <%= if blank?(@settings.intro_headline),
+                      do: @project.name,
+                      else: @settings.intro_headline %>
+                  </p>
+                  <p :if={not @settings.intro_enabled}>None. The site opens on the map.</p>
+                </:summary>
+                <div class="flex flex-col gap-4">
+                  <div>
+                    <%= label(f, :intro_headline, "Headline") %>
+                    <%= text_input(f, :intro_headline,
+                      placeholder: @project.name,
+                      phx_debounce: "600",
+                      class: "mt-1"
                     ) %>
-                    <.problem form={f} field={:corrections_contact} />
-                  </.extra>
-
-                  <.extra
-                    name="map"
-                    title="Background map"
-                    summary={map_summary(@settings.map_provider)}
-                    open={"map" in @open_extras}
-                    open_label="Change"
-                    close_label="Done"
-                    myself={@myself}
-                  >
-                    <p class="text-sm text-gray-500 mb-1">
-                      Each reader's browser loads the map from the provider, not from Atlos.
-                    </p>
-                    <.choice
-                      name="settings[map_provider]"
-                      value="openfreemap"
-                      checked={@settings.map_provider == :openfreemap}
-                      label="OpenFreeMap"
-                      hint="Streets and places. Free, with no account, but run by volunteers without guarantees."
-                    />
-                    <.choice
-                      name="settings[map_provider]"
-                      value="custom"
-                      checked={@settings.map_provider == :custom}
-                      label="My own provider"
-                      hint="For example MapTiler or Stadia Maps, with your own account."
-                    />
-                    <div :if={@settings.map_provider == :custom} class="ml-7 my-2">
-                      <%= text_input(f, :map_style_url,
-                        placeholder: "https://…/style.json",
-                        "aria-label": "Address of your map style",
-                        phx_debounce: "blur"
-                      ) %>
-                      <.problem form={f} field={:map_style_url} />
-                      <p class="text-sm text-gray-500 mt-1">
-                        Any key in this address will be public. Limit it to your site in your provider's settings.
-                      </p>
-                    </div>
-                    <.choice
-                      name="settings[map_provider]"
-                      value="outline"
-                      checked={@settings.map_provider == :outline}
-                      label="Country outlines only"
-                      hint="Nothing is loaded from anyone else. Best for projects that cover whole countries."
-                    />
-                  </.extra>
+                    <.problem form={f} field={:intro_headline} />
+                  </div>
+                  <div>
+                    <%= label(f, :intro_text, "Text") %>
+                    <%= textarea(f, :intro_text,
+                      placeholder: @project.description,
+                      rows: 4,
+                      phx_debounce: "600",
+                      class: "mt-1"
+                    ) %>
+                    <.problem form={f} field={:intro_text} />
+                  </div>
                 </div>
-              </section>
+              </.row>
+
+              <.row
+                name="corrections"
+                title="Corrections"
+                page={assigns}
+                button={if(blank?(@settings.corrections_contact), do: "Add", else: "Change")}
+                removable={not blank?(@settings.corrections_contact)}
+              >
+                <:summary>
+                  <p :if={not blank?(@settings.corrections_contact)} class="text-gray-900 truncate">
+                    <%= @settings.corrections_contact %>
+                  </p>
+                  <p :if={blank?(@settings.corrections_contact)}>
+                    <%= if open?(assigns, "corrections"),
+                      do: "Where readers can write if something is wrong.",
+                      else: "No link for readers to report a mistake" %>
+                  </p>
+                </:summary>
+                <%= text_input(f, :corrections_contact,
+                  placeholder: "corrections@example.org or https://…",
+                  "aria-label": "Where to report corrections",
+                  phx_debounce: "blur"
+                ) %>
+                <.problem form={f} field={:corrections_contact} />
+              </.row>
+
+              <.row name="map" title="Background map" page={assigns}>
+                <:summary>
+                  <p class="text-gray-900"><%= map_summary(@settings.map_provider) %></p>
+                </:summary>
+                <p class="text-sm text-gray-500 mb-1">
+                  Each reader's browser loads the map from the provider, not from Atlos.
+                </p>
+                <.choice
+                  name="settings[map_provider]"
+                  value="openfreemap"
+                  checked={@settings.map_provider == :openfreemap}
+                  label="OpenFreeMap"
+                  hint="Streets and places. Free, with no account, but run by volunteers without guarantees."
+                />
+                <.choice
+                  name="settings[map_provider]"
+                  value="custom"
+                  checked={@settings.map_provider == :custom}
+                  label="My own provider"
+                  hint="For example MapTiler or Stadia Maps, with your own account."
+                />
+                <div :if={@settings.map_provider == :custom} class="ml-7 my-2">
+                  <%= text_input(f, :map_style_url,
+                    placeholder: "https://…/style.json",
+                    "aria-label": "Address of your map style",
+                    phx_debounce: "blur"
+                  ) %>
+                  <.problem form={f} field={:map_style_url} />
+                  <p class="text-sm text-gray-500 mt-1">
+                    Any key in this address will be public. Limit it to your site in your provider's settings.
+                  </p>
+                </div>
+                <.choice
+                  name="settings[map_provider]"
+                  value="outline"
+                  checked={@settings.map_provider == :outline}
+                  label="Country outlines only"
+                  hint="Nothing is loaded from anyone else. Best for projects that cover whole countries."
+                />
+              </.row>
             </div>
           </.card>
         </.form>
@@ -790,12 +920,12 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
       <%!-- `data-sticky` lets this stay in view; see the app's layout --%>
       <aside
         data-sticky
-        class="w-full lg:w-80 xl:w-96 flex-none lg:sticky lg:top-6 lg:max-h-[calc(100vh-3rem)] lg:overflow-y-auto"
+        class="w-full lg:w-80 xl:w-[26rem] flex-none lg:sticky lg:top-6 lg:max-h-[calc(100vh-3rem)] lg:overflow-y-auto"
       >
         <.card class="border overflow-hidden" no_pad={true}>
           <div class="flex items-center justify-between gap-2 px-5 py-3">
             <p class="sec-head">Your site</p>
-            <div :if={@ready} class="flex gap-1" role="group" aria-label="Preview size">
+            <div :if={@previewable} class="flex gap-1" role="group" aria-label="Preview size">
               <button
                 :for={{size, label} <- [{"phone", "Phone"}, {"desktop", "Computer"}]}
                 type="button"
@@ -810,7 +940,7 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
             </div>
           </div>
           <div
-            :if={@ready}
+            :if={@previewable}
             id="publish-live"
             phx-hook="SitePreview"
             data-src={"/projects/#{@project.id}/publish/preview/"}
@@ -832,12 +962,10 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
             </div>
           </div>
           <div
-            :if={not @ready}
+            :if={not @previewable}
             class="border-y bg-gray-50 h-48 px-8 flex items-center justify-center text-center text-sm text-gray-500"
           >
-            <%= if Settings.complete?(@settings),
-              do: "Your site shows up here once the points below are sorted out.",
-              else: "Your site shows up here once you've answered question 2." %>
+            Your site shows up here once the points below are sorted out.
           </div>
 
           <div class="p-5">
@@ -852,7 +980,7 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
               <li :if={not Settings.complete?(@settings)} class="flex gap-2">
                 <Heroicons.exclamation_circle mini class="h-5 w-5 flex-none text-amber-500" />
                 <span>
-                  First, <a href="#publish-media" class="text-button">choose whether to show the photos and videos</a>.
+                  <a href="#publish-media" class="text-button">Choose whether to show the photos and videos</a>, then you can download. The preview leaves them out until you do.
                 </span>
               </li>
               <li :if={not @changeset.valid?} class="flex gap-2">
@@ -920,7 +1048,7 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
             </ul>
 
             <div class="mt-5 grid grid-cols-2 gap-2 items-start">
-              <%= if @ready do %>
+              <%= if @previewable do %>
                 <a
                   href={"/projects/#{@project.id}/publish/preview/"}
                   target="_blank"
@@ -931,6 +1059,12 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
                     class="-ml-0.5 mr-2 h-5 w-5 text-neutral-400"
                   /> Full preview
                 </a>
+              <% else %>
+                <button type="button" disabled class="base-button justify-center opacity-50">
+                  Full preview
+                </button>
+              <% end %>
+              <%= if @ready do %>
                 <.form
                   for={%{}}
                   action={"/projects/#{@project.id}/publish/download"}
@@ -950,9 +1084,6 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
                   <p data-status role="status" class="text-sm text-gray-500 mt-2 empty:hidden"></p>
                 </.form>
               <% else %>
-                <button type="button" disabled class="base-button justify-center opacity-50">
-                  Full preview
-                </button>
                 <button type="button" disabled class="button ~neutral @high justify-center opacity-50">
                   Download
                 </button>

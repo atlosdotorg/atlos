@@ -14,6 +14,8 @@ import { mapStyle } from "./map_style.js";
 const SITE = window.SITE;
 const PANEL_WIDTH = 432;
 const phone = window.matchMedia("(max-width: 760px)");
+// No room for both the map and the cards over it; the same height is in the CSS
+const short = window.matchMedia("(max-height: 560px)");
 const calm = window.matchMedia("(prefers-reduced-motion: reduce)");
 
 // ---------------------------------------------------------------- Small helpers
@@ -493,7 +495,7 @@ const points = list => ({
 const bounds = list => list.reduce((b, i) => b.extend([i.place.lon, i.place.lat]), new maplibregl.LngLatBounds());
 
 const mapPadding = () => state.intro ? { top: 50, bottom: 50, left: 50, right: 50 }
-    : phone.matches ? { top: 130, bottom: 250, left: 40, right: 40 }
+    : phone.matches ? { top: 130, bottom: short.matches ? 50 : 250, left: 40, right: 40 }
         : { top: 120, bottom: 60, left: 60, right: 60 + (state.slug ? PANEL_WIDTH : 0) };
 
 const fit = (list, animate = true) => {

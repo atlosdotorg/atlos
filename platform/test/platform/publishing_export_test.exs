@@ -320,11 +320,20 @@ defmodule Platform.PublishingExportTest do
       end
     end
 
-    test "waits until the site is ready", context do
-      for path <- ["preview/", "preview/data.js"] do
-        conn = get(context.conn, "/projects/#{context.project.id}/publish/#{path}")
-        assert redirected_to(conn) == "/projects/#{context.project.id}/publish"
-      end
+    test "works without photos and videos until the owner decides about them", context do
+      media = incident(context.project, %{}, [{photo(context.dir), "image/jpeg", :upload}])
+      base = "/projects/#{context.project.id}/publish"
+
+      assert context.conn |> get(base <> "/preview/") |> html_response(200)
+      data = context.conn |> get(base <> "/preview/data.js") |> response(200)
+      assert data =~ media.slug
+      refute data =~ ".jpg"
+
+      assert_error_sent(404, fn ->
+        get(context.conn, "#{base}/preview/media/#{media.slug}/1-1.jpg")
+      end)
+
+      assert context.conn |> post(base <> "/download") |> redirected_to() == base
     end
   end
 
@@ -390,13 +399,16 @@ defmodule Platform.PublishingExportTest do
       {:ok, view, _} = live(conn, "/projects/#{project.id}/publish")
       assert has_element?(view, "#publish-checks a[href='#publish-media']")
       assert has_element?(view, "#publish-count", "1 incident")
-      refute has_element?(view, "#publish-live")
+      # It can be looked at before that's decided, but not downloaded
+      assert has_element?(view, "#publish-live")
+      refute has_element?(view, "#publish-download")
+      row = &(view |> element("#publish-#{&1} button[aria-expanded]") |> render_click())
 
       form = &(view |> form("#publish-form", settings: &1) |> render_change())
 
       html = form.(%{source_media: "links"})
       assert html =~ "Ready."
-      assert has_element?(view, "#publish-live")
+      assert has_element?(view, "#publish-download")
       assert %{source_media: :links} = Repo.get!(Project, project.id).publishing_settings
 
       # Personal information is added one by one, and counted only then
@@ -407,6 +419,10 @@ defmodule Platform.PublishingExportTest do
       end
 
       assert count.() == %{"Completed" => 1}
+      # Said even while the row is closed
+      assert has_element?(view, "#publish-incidents", "1 held back")
+      refute has_element?(view, "#personal-information")
+      row.("incidents")
       view |> element("#personal-information input") |> render_click()
       assert count.() == %{"Completed" => 2}
       assert has_element?(view, "#publish-count", "2 incidents")
@@ -430,29 +446,43 @@ defmodule Platform.PublishingExportTest do
       view |> element("#publish-form input[phx-value-id='#{media.id}']") |> render_click()
       assert has_element?(view, "#publish-count", "1 incident")
 
-      # Extras are added and removed, and each says so by being open
+      # One row is open at a time, and the others say what they are set to
       saved = fn -> Repo.get!(Project, project.id).publishing_settings end
-      extra = &(view |> element("#publish-extra-#{&1} button") |> render_click())
-
-      extra.("intro")
+      row.("intro")
+      refute has_element?(view, "#publish-incidents input")
       assert saved.().intro_enabled
       form.(%{intro_headline: "The storm"})
-      extra.("intro")
+      row.("intro")
+      assert has_element?(view, "#publish-intro", "The storm")
+      assert saved.().intro_enabled
+      row.("intro")
+      view |> element("#publish-intro button[phx-click='remove']") |> render_click()
       assert %{intro_enabled: false, intro_headline: "The storm"} = saved.()
 
-      extra.("corrections")
+      row.("corrections")
       form.(%{corrections_contact: "desk@example.org"})
       assert saved.().corrections_contact == "desk@example.org"
-      extra.("corrections")
+      view |> element("#publish-corrections button[phx-click='remove']") |> render_click()
       refute saved.().corrections_contact == "desk@example.org"
       refute has_element?(view, "[name='settings[corrections_contact]']")
 
+      view |> element("#publish-tags button[phx-value-id='date']") |> render_click()
+      assert saved.().core_fields == [:geolocation]
+      refute has_element?(view, "#publish-tags", "Date")
+
       # A bad address isn't saved, and stops the download
-      extra.("map")
+      row.("map")
       assert form.(%{map_provider: "custom"}) =~ "Add the address of your map style"
       assert has_element?(view, "#publish-checks", "Fix the problem")
-      refute has_element?(view, "#publish-live")
+      refute has_element?(view, "#publish-download")
       assert Repo.get!(Project, project.id).publishing_settings.map_provider == :openfreemap
+
+      # It stays in sight until it's fixed or given up
+      row.("incidents")
+      assert has_element?(view, "[name='settings[map_style_url]']")
+      row.("map")
+      refute has_element?(view, "[name='settings[map_style_url]']")
+      assert has_element?(view, "#publish-download")
     end
 
     test "keeps long lists of fields in the project's groups", context do
@@ -500,6 +530,8 @@ defmodule Platform.PublishingExportTest do
       saved = fn -> Repo.get!(Project, project.id).publishing_settings end
       click = &(view |> element("#publish-details " <> &1) |> render_click())
       group = "#publish-group-#{weather}"
+
+      view |> element("#publish-details button[aria-expanded]") |> render_click()
 
       # Closed to begin with, and shows only what's filled in
       refute has_element?(view, "#{group} input")

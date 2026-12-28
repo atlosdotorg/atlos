@@ -1,6 +1,6 @@
 // The Publish page; see PublishComponent
 
-const SIZES = { phone: 390, desktop: 1280 };
+const SIZES = { phone: 430, desktop: 1280 };
 
 // Shows the public site beside the choices, and loads it again when they change.
 // The server says that something changed with `data-version`, and with `data-show` where

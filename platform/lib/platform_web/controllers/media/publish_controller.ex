@@ -12,7 +12,7 @@ defmodule PlatformWeb.PublishController do
   alias Platform.Projects
   alias Platform.Publishing
   alias Platform.Publishing.Exporter
-  alias Platform.Publishing.Renderer
+  alias Platform.Publishing.{Renderer, Settings}
   alias PlatformWeb.Errors.NotFound
 
   def download(conn, %{"id" => id} = params) do
@@ -114,17 +114,22 @@ defmodule PlatformWeb.PublishController do
     end
   end
 
-  defp build(conn, project, opts \\ []),
-    do:
-      Publishing.build(
-        project,
-        Publishing.get_settings(project),
-        conn.assigns.current_user,
-        opts
-      )
+  defp build(conn, project),
+    do: Publishing.build(project, Publishing.get_settings(project), conn.assigns.current_user)
+
+  # Until the owner has decided about photos and videos, the preview leaves them out.
+  # The site can't be downloaded like that.
+  defp build_preview(conn, project, opts \\ []) do
+    settings = Publishing.get_settings(project)
+
+    settings =
+      if Settings.complete?(settings), do: settings, else: %{settings | source_media: :links}
+
+    Publishing.build(project, settings, conn.assigns.current_user, opts)
+  end
 
   defp page(conn, project, content_type, render) do
-    case build(conn, project) do
+    case build_preview(conn, project) do
       {:ok, site} ->
         conn |> put_resp_content_type(content_type) |> send_resp(200, render.(site))
 
@@ -152,7 +157,7 @@ defmodule PlatformWeb.PublishController do
   # Only a path that would be published can be asked for. Pictures are cleaned
   # just as they are for the ZIP, so the owner sees exactly what readers will.
   defp send_media(conn, project, slug, path) do
-    with {:ok, site} <- build(conn, project, only: slug),
+    with {:ok, site} <- build_preview(conn, project, only: slug),
          %{} = copy <- Enum.find(site.files, &(path in [&1.path, &1.thumbnail])) do
       cond do
         path == copy.thumbnail -> send_clean(conn, copy, path, only: :thumbnail)
