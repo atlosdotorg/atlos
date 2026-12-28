@@ -265,6 +265,17 @@ defmodule PlatformWeb.MediaLive.IndexTest do
       assert reload(inaccessible).attr_status == "To Do"
     end
 
+    test "keep showing the result when the incidents are refreshed", context do
+      %{conn: conn, media: media} = context
+      {:ok, view, _html} = live(conn, "/incidents?display=table&project_id=#{media.project_id}")
+
+      html = bulk(view, "bulk_apply_status", [media.id], %{"status" => "In Progress"})
+      assert html =~ "Status set to In Progress."
+
+      send(view.pid, {:refresh_data})
+      assert render(view) =~ "Status set to In Progress."
+    end
+
     test "copy incidents to another project", %{conn: conn, media: media, user: user} do
       # In tests, emails are delivered as messages to the process that sends them (i.e., the LiveView)
       user

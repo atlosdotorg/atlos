@@ -454,6 +454,11 @@ defmodule PlatformWeb.MediaLive.Index do
         {:refresh_data},
         socket
       ) do
-    {:noreply, handle_params_internal(socket.assigns.query_params, socket)}
+    # A bulk action refreshes the data right before it completes. Keep showing its status: if we removed it
+    # here, its result could arrive while the browser is still fading it out, and disappear along with it.
+    {:noreply,
+     socket.assigns.query_params
+     |> handle_params_internal(socket)
+     |> assign(:bulk_background_task, socket.assigns.bulk_background_task)}
   end
 end
