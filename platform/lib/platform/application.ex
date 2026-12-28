@@ -16,6 +16,8 @@ defmodule Platform.Application do
       Platform.Repo,
       # Start the Telemetry supervisor
       PlatformWeb.Telemetry,
+      # Discard expired memoized results
+      Platform.CacheSweeper,
       # Start the PubSub system
       {Phoenix.PubSub, name: Platform.PubSub},
       # Start the Endpoint (http/https)
