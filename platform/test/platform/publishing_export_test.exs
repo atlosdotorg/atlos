@@ -226,7 +226,7 @@ defmodule Platform.PublishingExportTest do
     data = context.conn |> download(project) |> response(200) |> unzip() |> site_data()
 
     assert data |> Map.keys() |> Enum.sort() ==
-             ~w(code contact description fields incidents intro map name published)
+             ~w(code contact description fields header incidents intro map name published)
 
     assert data["incidents"] |> hd() |> Map.keys() |> Enum.sort() ==
              ~w(fields graphic ref slug sources title)
@@ -578,6 +578,82 @@ defmodule Platform.PublishingExportTest do
       assert has_element?(view, "#publish-checks", "PUB-#{media.slug}")
       assert has_element?(view, "#publish-checks", context.owner.username)
       refute has_element?(view, "#publish-live")
+    end
+  end
+
+  describe "the logo or header image" do
+    test "is cleaned, previewed, exported and removed", %{dir: dir} = context do
+      logo = Path.join(dir, "secret-name.png")
+
+      run!(
+        "convert",
+        ["-size", "300x100", "xc:none", "-fill", "red"] ++
+          ["-draw", "circle 50,50 50,10", "-set", "comment", "made by someone", logo]
+      )
+
+      save!(context, %{})
+      incident(context.project, %{}, [])
+      page = "/projects/#{context.project.id}/publish"
+      {:ok, view, _} = live(context.conn, page)
+      view |> element("#publish-header button[aria-expanded]") |> render_click()
+
+      view
+      |> file_input("#publish-form", :header, [
+        %{name: "secret-name.png", content: File.read!(logo), type: "image/png"}
+      ])
+      |> render_upload("secret-name.png")
+
+      project = Platform.Projects.get_project!(context.project.id)
+      %{header_image: name} = Publishing.get_settings(project)
+      stored = "site_images/#{project.id}/#{name}"
+      on_exit(fn -> File.rm_rf!("site_images/#{project.id}") end)
+      assert has_element?(view, "#publish-header img[src$='preview/header/#{name}']")
+      assert File.exists?(stored)
+
+      view
+      |> element("#publish-form")
+      |> render_change(%{"settings" => %{"header_style" => "banner"}})
+
+      files = context.conn |> download(project) |> response(200) |> unzip()
+      {path, image} = Enum.find(files, fn {path, _} -> path =~ "/header/" end)
+      assert path =~ ~r"/site/header/[0-9a-f-]{36}\.png$"
+      assert image =~ "PNG"
+      refute image =~ "someone"
+      assert site_data(files)["header"] == %{"path" => "header/#{name}", "style" => "banner"}
+      refute inspect(Map.keys(files)) =~ "secret-name"
+
+      out = Path.join(dir, "out.png")
+      File.write!(out, image)
+      # Still see-through
+      assert {"0", 0} = System.cmd("convert", [out, "-format", "%[fx:p{290,90}.a]", "info:"])
+
+      assert context.conn |> get("#{page}/preview/header/#{name}") |> response(200) == image
+      assert_error_sent 404, fn -> get(context.conn, "#{page}/preview/header/other.png") end
+
+      view |> element("#publish-header button[phx-click='remove']") |> render_click()
+      refute has_element?(view, "#publish-header img")
+      refute File.exists?(stored)
+    end
+
+    test "can't be set from the form, or by anything that isn't an image",
+         %{dir: dir} = context do
+      {:ok, project} =
+        Publishing.save_settings(context.project, %{"header_image" => "../x.png"}, context.owner)
+
+      assert Publishing.get_settings(project).header_image == nil
+
+      svg = Path.join(dir, "logo.png")
+      File.write!(svg, "<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>")
+
+      assert {:error, :unreadable} =
+               Publishing.save_header_image(project, svg, context.owner)
+
+      assert {:error, :unauthorized} =
+               Publishing.save_header_image(
+                 project,
+                 svg,
+                 Platform.AccountsFixtures.user_fixture()
+               )
     end
   end
 

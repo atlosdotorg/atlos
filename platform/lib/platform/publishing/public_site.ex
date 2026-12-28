@@ -6,9 +6,10 @@ defmodule Platform.Publishing.PublicSite do
   Ecto schemas, so there is no association to follow back to users, comments or
   updates. Public pages must be rendered from them and nothing else.
 
-  `files` and `left_out` are for the exporter and the owner only. `files` says
-  which stored files to copy to which public path, and `left_out` lists files
-  that can't be published safely. Neither may ever be rendered on the site:
+  `files`, `header_url` and `left_out` are for the exporter and the owner only.
+  `files` says which stored files to copy to which public path, `header_url` is
+  where the header image is stored, and `left_out` lists files that can't be
+  published safely. None of them may ever be rendered on the site:
   stored file names can be revealing.
 
   Adding a key to any of these structs publishes something new. The leak tests
@@ -26,7 +27,15 @@ defmodule Platform.Publishing.PublicSite do
     @moduledoc false
     # What the owner wrote for the site itself. `intro` is nil if there is no
     # intro page, and otherwise `%{headline: headline, text: text}`.
-    @enforce_keys [:intro, :corrections_contact, :map_provider, :map_style_url, :published_on]
+    # `header_image` is nil or `%{path: public_path, style: :logo | :banner}`.
+    @enforce_keys [
+      :intro,
+      :header_image,
+      :corrections_contact,
+      :map_provider,
+      :map_style_url,
+      :published_on
+    ]
     defstruct @enforce_keys
   end
 
@@ -65,6 +74,6 @@ defmodule Platform.Publishing.PublicSite do
     defstruct @enforce_keys
   end
 
-  @enforce_keys [:project, :page, :incidents, :files, :left_out]
+  @enforce_keys [:project, :page, :incidents, :files, :header_url, :left_out]
   defstruct @enforce_keys
 end

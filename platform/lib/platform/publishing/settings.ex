@@ -38,6 +38,11 @@ defmodule Platform.Publishing.Settings do
     field(:intro_headline, :string, default: "")
     field(:intro_text, :string, default: "")
 
+    # An optional image: the name of its stored file, and whether it is a logo in the
+    # top bar or goes across the whole page above it
+    field(:header_image, :string)
+    field(:header_style, Ecto.Enum, values: [:logo, :banner], default: :logo)
+
     # Where readers can report a correction: an email address or a web address
     field(:corrections_contact, :string, default: "")
 
@@ -59,8 +64,10 @@ defmodule Platform.Publishing.Settings do
 
   def changeset(settings \\ %__MODULE__{}, attrs) do
     settings
-    |> cast(attrs, __MODULE__.__schema__(:fields))
-    |> validate_required([:incident_scope, :map_provider])
+    # The image's name says which stored file is published, so it's never taken from a
+    # form; see `Platform.Publishing.save_header_image/3`
+    |> cast(attrs, __MODULE__.__schema__(:fields) -- [:header_image])
+    |> validate_required([:incident_scope, :map_provider, :header_style])
     |> validate_length(:intro_headline, max: 120)
     |> validate_length(:intro_text, max: 3000)
     |> validate_change(:corrections_contact, &validate_contact/2)

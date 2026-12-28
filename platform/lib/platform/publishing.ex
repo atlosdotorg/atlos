@@ -18,6 +18,7 @@ defmodule Platform.Publishing do
   alias Platform.Publishing.PublicSite
   alias Platform.Publishing.Settings
   alias Platform.Repo
+  alias Platform.Uploads.SiteImage
 
   # In the order they are shown. Web archives (:wacz) record whole browsing
   # sessions, and :other could be anything, so neither is published.
@@ -51,6 +52,66 @@ defmodule Platform.Publishing do
     else
       {:error, :unauthorized}
     end
+  end
+
+  @doc """
+  Makes the image at `path` the logo or header of the project's site. Only a clean
+  copy is kept, without hidden details such as where a photo was taken.
+
+  Returns `{:ok, project}`, or `{:error, :unreadable}` if it isn't an image we can clean.
+  """
+  def save_header_image(%Project{} = project, path, %User{} = user) do
+    if Permissions.can_publish_project?(user, project) do
+      dir = Path.join(System.tmp_dir!(), "atlos-header-#{Ecto.UUID.generate()}")
+      File.mkdir_p!(dir)
+
+      try do
+        # A new name each time, so that browsers never show the previous image
+        with {:ok, clean} <- FileCleaner.header_image(path, dir, Ecto.UUID.generate()),
+             {:ok, name} <- SiteImage.store({clean, project}) do
+          put_header_image(project, name)
+        else
+          _ -> {:error, :unreadable}
+        end
+      after
+        File.rm_rf!(dir)
+      end
+    else
+      {:error, :unauthorized}
+    end
+  end
+
+  @doc "Takes the logo or header image away again."
+  def remove_header_image(%Project{} = project, %User{} = user) do
+    if Permissions.can_publish_project?(user, project),
+      do: put_header_image(project, nil),
+      else: {:error, :unauthorized}
+  end
+
+  defp put_header_image(project, name) do
+    settings = get_settings(project)
+
+    with {:ok, updated} <-
+           project
+           |> Ecto.Changeset.change()
+           |> Ecto.Changeset.put_embed(
+             :publishing_settings,
+             settings |> Map.from_struct() |> Map.put(:header_image, name)
+           )
+           |> Repo.update() do
+      if settings.header_image, do: SiteImage.delete({settings.header_image, project})
+      {:ok, updated}
+    end
+  end
+
+  @doc "Where the image goes on the site, or nil if there is none."
+  def header_path(%Settings{header_image: nil}), do: nil
+  def header_path(%Settings{header_image: name}), do: "header/#{name}"
+
+  @doc "Where the image is stored, or nil if there is none."
+  def header_url(%Project{} = project, %Settings{header_image: name}) do
+    if name,
+      do: SiteImage.url({name, project}, :original, signed: true, expires_in: 60 * 60 * 6)
   end
 
   @doc """
@@ -220,6 +281,8 @@ defmodule Platform.Publishing do
           if(settings.intro_enabled,
             do: %{headline: settings.intro_headline || "", text: settings.intro_text || ""}
           ),
+        header_image:
+          if(path = header_path(settings), do: %{path: path, style: settings.header_style}),
         corrections_contact: settings.corrections_contact || "",
         map_provider: settings.map_provider,
         map_style_url: if(settings.map_provider == :custom, do: settings.map_style_url),
@@ -227,6 +290,7 @@ defmodule Platform.Publishing do
       },
       incidents: incidents,
       files: List.flatten(files),
+      header_url: header_url(project, settings),
       left_out: List.flatten(left_out)
     }
   end

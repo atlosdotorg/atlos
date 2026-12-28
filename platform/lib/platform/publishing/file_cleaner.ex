@@ -68,6 +68,22 @@ defmodule Platform.Publishing.FileCleaner do
   end
 
   @doc """
+  Writes a clean copy of a logo or header image into `dir`, and returns
+  `{:ok, path}` or `:error`. Unlike photos, it keeps what is see-through.
+  """
+  def header_image(input, dir, name) do
+    with {:ok, format} <- image_format(input) do
+      output = Path.join(dir, name <> if(format == :jpeg, do: ".jpg", else: ".png"))
+
+      args =
+        ["#{format}:#{input}[0]", "-auto-orient", "-resize", "#{@max_width}x1200>"] ++
+          ["-strip", "-quality", "90", output]
+
+      with :ok <- convert(args, output), do: {:ok, output}
+    end
+  end
+
+  @doc """
   Writes a small JPEG of an image or video to `output`. Returns `:ok` or `:error`.
   """
   def thumbnail(:image, input, output) do

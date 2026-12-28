@@ -122,3 +122,21 @@ defmodule Platform.Uploads.UpdateAttachment do
     [content_type: MIME.from_path(file.file_name)]
   end
 end
+
+defmodule Platform.Uploads.SiteImage do
+  @moduledoc """
+  The logo or header image of a project's public site. Only cleaned copies are
+  stored; see `Platform.Publishing.save_header_image/3`.
+  """
+  use Waffle.Definition
+
+  @versions [:original]
+
+  def filename(_version, {file, _scope}), do: Path.rootname(file.file_name)
+
+  def storage_dir(_version, {_file, scope}), do: "site_images/#{scope.id}/"
+
+  def s3_object_headers(_version, {file, _scope}) do
+    [content_type: MIME.from_path(file.file_name)]
+  end
+end

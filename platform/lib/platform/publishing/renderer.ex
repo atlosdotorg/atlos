@@ -90,6 +90,7 @@ defmodule Platform.Publishing.Renderer do
       code: site.project.code,
       description: site.project.description,
       intro: site.page.intro && Map.take(site.page.intro, [:headline, :text]),
+      header: header(site.page.header_image, missing),
       contact: site.page.corrections_contact,
       map: %{provider: site.page.map_provider, style: site.page.map_style_url},
       published: site.page.published_on,
@@ -97,6 +98,11 @@ defmodule Platform.Publishing.Renderer do
       incidents: Enum.map(site.incidents, &incident(&1, positions, missing))
     }
   end
+
+  defp header(nil, _), do: nil
+
+  defp header(image, missing),
+    do: if(not MapSet.member?(missing, image.path), do: Map.take(image, [:path, :style]))
 
   defp used_fields(site) do
     site.incidents

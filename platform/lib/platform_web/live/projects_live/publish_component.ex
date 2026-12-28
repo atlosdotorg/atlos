@@ -12,6 +12,8 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
   alias Platform.Publishing
   alias Platform.Publishing.{Exporter, Settings}
 
+  @max_header_size 10_000_000
+
   # Enough to see what there is; the search finds the rest
   @choices_shown 50
 
@@ -40,8 +42,37 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
      |> assign_new(:preview_show, fn -> nil end)
      |> assign_new(:preview_field, fn -> nil end)
      |> assign(:field_groups, Publishing.list_field_groups(assigns.project))
+     |> assign_new(:header_error, fn -> nil end)
+     |> allow_header_upload()
      |> assign_changeset(Publishing.change_settings(assigns.project))
      |> assign_check()}
+  end
+
+  defp allow_header_upload(%{assigns: %{uploads: %{header: _}}} = socket), do: socket
+
+  defp allow_header_upload(socket) do
+    allow_upload(socket, :header,
+      accept: ~w(.png .jpg .jpeg .webp .gif),
+      max_entries: 1,
+      max_file_size: @max_header_size,
+      auto_upload: true,
+      progress: &header_progress/3
+    )
+  end
+
+  defp header_progress(:header, %{done?: false}, socket), do: {:noreply, socket}
+
+  defp header_progress(:header, entry, socket) do
+    %{project: project, current_user: user} = socket.assigns
+
+    case consume_uploaded_entry(
+           socket,
+           entry,
+           &{:ok, Publishing.save_header_image(project, &1.path, user)}
+         ) do
+      {:ok, project} -> socket |> assign(:header_error, nil) |> saved(project)
+      {:error, _} -> {:noreply, assign(socket, :header_error, "This image couldn't be read.")}
+    end
   end
 
   # "Completed incidents" is one choice on the page, and picking statuses another,
@@ -109,6 +140,8 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
       case row do
         "intro" -> "intro"
         "details" -> socket.assigns.check.first_slug
+        # On every part of the site
+        "header" -> socket.assigns.preview_show
         _ -> "map"
       end
 
@@ -133,6 +166,13 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
     |> open_row(nil)
     |> assign(:preview_show, nil)
     |> save(%{"intro_enabled" => false})
+  end
+
+  def handle_event("remove", %{"row" => "header"}, socket) do
+    {:ok, project} =
+      Publishing.remove_header_image(socket.assigns.project, socket.assigns.current_user)
+
+    socket |> open_row(nil) |> saved(project)
   end
 
   def handle_event("remove", %{"row" => "corrections"}, socket) do
@@ -214,19 +254,27 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
 
     case Publishing.save_settings(project, params, user) do
       {:ok, project} ->
-        Auditor.log(:publishing_settings_changed, %{project_id: project.id}, socket)
-
-        {:noreply,
-         socket
-         |> assign(:project, project)
-         |> update(:preview_version, &(&1 + 1))
-         |> assign_changeset(Publishing.change_settings(project))
-         |> assign_check()}
+        saved(socket, project)
 
       {:error, %Ecto.Changeset{} = changeset} ->
         {:noreply, assign_changeset(socket, changeset)}
     end
   end
+
+  defp saved(socket, project) do
+    Auditor.log(:publishing_settings_changed, %{project_id: project.id}, socket)
+
+    {:noreply,
+     socket
+     |> assign(:project, project)
+     |> update(:preview_version, &(&1 + 1))
+     |> assign_changeset(Publishing.change_settings(project))
+     |> assign_check()}
+  end
+
+  defp upload_error(:too_large), do: "This image is larger than 10 MB."
+  defp upload_error(:not_accepted), do: "Use a PNG, JPEG, WebP or GIF image."
+  defp upload_error(_), do: "The upload didn't work. Try again."
 
   defp shown_choices(choices, search) do
     search = search |> String.downcase() |> String.trim()
@@ -944,6 +992,83 @@ defmodule PlatformWeb.ProjectsLive.PublishComponent do
                     No attributes match your search.
                   </p>
                 </div>
+              </.row>
+
+              <.row
+                name="header"
+                title="Logo or header image"
+                page={assigns}
+                button={if @settings.header_image, do: "Change", else: "Add"}
+                removable={not is_nil(@settings.header_image)}
+              >
+                <:summary>
+                  <%= if @settings.header_image do %>
+                    <%= if @settings.header_style == :banner,
+                      do: "An image across the top",
+                      else: "A logo beside the name" %>
+                    <img
+                      src={"/projects/#{@project.id}/publish/preview/#{Publishing.header_path(@settings)}"}
+                      alt="Your image"
+                      class="mt-2 max-h-12 max-w-full rounded border bg-white object-contain"
+                    />
+                  <% else %>
+                    None. The site shows the project's name.
+                  <% end %>
+                </:summary>
+                <div :if={@settings.header_image} class="mb-3">
+                  <.choice
+                    name="settings[header_style]"
+                    value="logo"
+                    checked={@settings.header_style == :logo}
+                    label="Logo"
+                    hint="In the top bar, beside the project's name."
+                  />
+                  <.choice
+                    name="settings[header_style]"
+                    value="banner"
+                    checked={@settings.header_style == :banner}
+                    label="Header"
+                    hint="Across the whole page, above the top bar. Wide images fit best, such as 2400 by 300. Tall ones are cropped."
+                  />
+                </div>
+                <label
+                  phx-drop-target={@uploads.header.ref}
+                  class="!flex !mt-0 flex-col items-center gap-1 px-4 py-5 border border-dashed border-gray-300 rounded-lg cursor-pointer text-center text-sm !font-normal hover:border-gray-400 focus-within:ring-2 focus-within:ring-urge-500"
+                >
+                  <span class="text-button">
+                    <%= cond do %>
+                      <% Enum.any?(@uploads.header.entries, & &1.valid?) -> %>
+                        Uploading…
+                      <% @settings.header_image -> %>
+                        Replace the image
+                      <% true -> %>
+                        Choose an image
+                    <% end %>
+                  </span>
+                  <span class="text-gray-500">
+                    or drop it here. PNG, JPEG, WebP or GIF, up to 10 MB.
+                  </span>
+                  <.live_file_input upload={@uploads.header} class="sr-only" />
+                </label>
+                <p
+                  :for={
+                    message <-
+                      Enum.uniq(
+                        Enum.map(
+                          upload_errors(@uploads.header) ++
+                            Enum.flat_map(
+                              @uploads.header.entries,
+                              &upload_errors(@uploads.header, &1)
+                            ),
+                          &upload_error/1
+                        ) ++ List.wrap(@header_error)
+                      )
+                  }
+                  class="mt-2 text-sm text-red-700"
+                  role="alert"
+                >
+                  <%= message %>
+                </p>
               </.row>
 
               <.row

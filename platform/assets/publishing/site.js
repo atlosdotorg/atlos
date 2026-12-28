@@ -272,8 +272,12 @@ const buildPage = () => {
         ? h("a", { href: `mailto:${SITE.contact}?subject=${encodeURIComponent(`Correction: ${SITE.name}`)}` }, "Report a correction")
         : webAddress(SITE.contact) && outside(SITE.contact, "Report a correction"));
 
+    // The project's name is always beside or under it, so the image needs no text of its own
+    const image = SITE.header && h("img", { src: SITE.header.path, alt: "" });
+    const banner = image && SITE.header.style == "banner";
+    if (banner) document.body.append(h("div", { class: "banner" }, image));
     el.header = h("header", {},
-        h("button", { class: "name", onclick: () => go({ intro: Boolean(SITE.intro), slug: null }) }, SITE.name),
+        h("button", { class: "name", onclick: () => go({ intro: Boolean(SITE.intro), slug: null }) }, !banner && image, h("span", {}, SITE.name)),
         h("i", {}),
         SITE.intro && h("button", { class: "about", onclick: () => go({ intro: true, slug: null }) }, "About"),
         contact && h("span", { class: "contact" }, contact),

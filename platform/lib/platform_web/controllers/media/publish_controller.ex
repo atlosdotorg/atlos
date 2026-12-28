@@ -86,6 +86,9 @@ defmodule PlatformWeb.PublishController do
       ["assets", _] = path ->
         conn |> allow_own_scripts() |> send_bundled(Enum.join(path, "/"))
 
+      ["header", _] = path ->
+        send_header(conn, project, Enum.join(path, "/"))
+
       ["media", slug, _] = path ->
         send_media(conn, project, slug, Enum.join(path, "/"))
 
@@ -151,6 +154,25 @@ defmodule PlatformWeb.PublishController do
 
       nil ->
         raise NotFound, "Not found"
+    end
+  end
+
+  # Asked for by the Publish page too, even while the site itself can't be built
+  defp send_header(conn, project, path) do
+    settings = Publishing.get_settings(project)
+    if path != Publishing.header_path(settings), do: raise(NotFound, "Not found")
+
+    local = Path.join(System.tmp_dir!(), "atlos-header-#{Ecto.UUID.generate()}")
+
+    try do
+      project |> Publishing.header_url(settings) |> Exporter.fetch_url!(local)
+
+      conn
+      |> put_resp_content_type(MIME.from_path(path))
+      |> put_resp_header("cache-control", "private, max-age=600")
+      |> send_resp(200, File.read!(local))
+    after
+      File.rm(local)
     end
   end
 

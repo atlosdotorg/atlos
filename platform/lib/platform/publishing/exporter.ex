@@ -91,7 +91,31 @@ defmodule Platform.Publishing.Exporter do
         ]
       end)
 
-    Stream.concat([page, media, rest])
+    Stream.concat([page, header(site, dir, missing), media, rest])
+  end
+
+  # It was cleaned when it was uploaded
+  defp header(%PublicSite{page: %{header_image: nil}}, _, _), do: []
+
+  defp header(%PublicSite{page: %{header_image: %{path: path}}} = site, dir, missing) do
+    Stream.flat_map([:header], fn _ ->
+      local = Path.join(dir, "header")
+
+      try do
+        fetch_url!(site.header_url, local)
+
+        [
+          Zstream.entry("#{name(site)}/site/#{path}", read(local, delete: true),
+            coder: Zstream.Coder.Stored
+          )
+        ]
+      rescue
+        error ->
+          Logger.warning("Could not publish a header image: #{Exception.message(error)}")
+          Agent.update(missing, &[path | &1])
+          []
+      end
+    end)
   end
 
   @doc """
@@ -135,14 +159,15 @@ defmodule Platform.Publishing.Exporter do
   end
 
   defp fetch!(copy, path) do
-    url =
-      Material.media_version_artifact_location(%{
-        id: copy.artifact_id,
-        file_location: copy.file_location
-      })
+    %{id: copy.artifact_id, file_location: copy.file_location}
+    |> Material.media_version_artifact_location()
+    |> fetch_url!(path)
+  end
 
+  @doc "Copies a stored file, given its address, to `path`."
+  def fetch_url!(url, path) do
     if Application.get_env(:waffle, :storage) == Waffle.Storage.Local and
-         not String.starts_with?(copy.file_location, "https://") do
+         not String.starts_with?(url, "https://") do
       # In development, uploads are in the working directory
       %URI{path: "/" <> stored} = URI.parse(url)
       stored |> URI.decode() |> File.cp!(path)

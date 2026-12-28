@@ -204,10 +204,17 @@ defmodule Platform.PublishingTest do
     test "adding to the public record is a deliberate act" do
       # If this fails, you are about to publish something new. Check that it is
       # safe for anyone to read, extend the test above, then update this list.
-      assert keys(PublicSite) == [:files, :incidents, :left_out, :page, :project]
+      assert keys(PublicSite) == [:files, :header_url, :incidents, :left_out, :page, :project]
 
       assert keys(PublicSite.Page) ==
-               [:corrections_contact, :intro, :map_provider, :map_style_url, :published_on]
+               [
+                 :corrections_contact,
+                 :header_image,
+                 :intro,
+                 :map_provider,
+                 :map_style_url,
+                 :published_on
+               ]
 
       assert keys(PublicSite.Project) == [:code, :color, :description, :name]
 

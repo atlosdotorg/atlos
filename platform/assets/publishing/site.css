@@ -27,7 +27,11 @@ svg { flex: none; }
 
 header { flex: none; display: flex; align-items: center; gap: 30px; height: 60px; margin: 14px 24px 10px; padding: 0 24px; border: 1px solid var(--line); border-radius: 12px; font-size: 15px; white-space: nowrap; }
 header i { flex: 1; }
-header .name { font-weight: 600; font-size: 17px; overflow: hidden; text-overflow: ellipsis; }
+header .name { display: flex; align-items: center; gap: 14px; min-width: 0; font-weight: 600; font-size: 17px; }
+header .name span { overflow: hidden; text-overflow: ellipsis; }
+header .name img { flex: none; height: 36px; max-width: 220px; object-fit: contain; }
+.banner { flex: none; }
+.banner img { width: 100%; max-height: 24vh; object-fit: cover; }
 header a { text-decoration: none; }
 header a:hover, header .about:hover { text-decoration: underline; text-underline-offset: 3px; }
 header .made { display: flex; align-items: center; gap: 12px; color: var(--soft); }
@@ -199,6 +203,8 @@ a.row:hover, .row.selected { background: var(--parchment); }
     :root { --panel: 100vw; }
     header { height: 52px; margin: 0; padding: 0 16px; gap: 16px; border: 0; }
     header .contact { display: none; }
+    header .name { gap: 10px; }
+    header .name img { height: 30px; max-width: 34vw; }
     header .made { gap: 0; font-size: 0; }
     header .made img { height: 12px; }
     .open .bar { right: 0; }
