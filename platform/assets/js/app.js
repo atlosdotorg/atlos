@@ -205,6 +205,7 @@ window.filterMenu = () => ({
     },
     show(focus = false) {
         this.open = true;
+        this.q = "";
         this.place();
         if (focus) {
             setTimeout(() => {
@@ -360,7 +361,7 @@ window.clearInputs = (elem) => {
         if (input.tomselect) {
             input.tomselect.clear(true);
         } else {
-            input.value = "";
+            input.value = input.dataset.default || "";
         }
     });
 }

@@ -74,7 +74,7 @@ defmodule PlatformWeb.MediaLiveTest do
       view
       |> render()
       |> Floki.parse_document!()
-      |> Floki.find("#project_attr_filter_#{attribute_id}")
+      |> Floki.find("#attr_filter_#{attribute_id}")
 
     ids = article |> Floki.find("[name]") |> Floki.attribute("id")
 
@@ -87,7 +87,7 @@ defmodule PlatformWeb.MediaLiveTest do
 
   defp remove_filter(view, attribute_id) do
     view
-    |> element("#project_attr_filter_#{attribute_id} button[phx-click]")
+    |> element("#attr_filter_#{attribute_id} button[phx-click]")
     |> render_click()
   end
 
@@ -121,7 +121,7 @@ defmodule PlatformWeb.MediaLiveTest do
 
     # Removing a filter that isn't applied does nothing (otherwise its patch would be next)
     remove_filter(view, kind)
-    render_click(view, "remove_project_attribute_filter", %{"id" => "garbage"})
+    render_click(view, "remove_filter", %{"id" => "garbage"})
 
     remove_filter(view, notes)
     refute Map.has_key?(patched_params(view), "project_attributes")
@@ -257,7 +257,7 @@ defmodule PlatformWeb.MediaLiveTest do
 
     chip = fn doc, id ->
       doc
-      |> Floki.find("#project_attr_filter_#{id} button[aria-haspopup]")
+      |> Floki.find("#attr_filter_#{id} button[aria-haspopup]")
       |> Floki.text()
       |> String.split()
       |> Enum.join(" ")
@@ -273,25 +273,25 @@ defmodule PlatformWeb.MediaLiveTest do
     assert chip.(d, seen) == "Seen: from 2024-01-01"
     assert chip.(d, notes) =~ "Notes"
 
-    assert Floki.attribute(d, "#project_attr_filter_#{kind} option", "value") ==
+    assert Floki.attribute(d, "#attr_filter_#{kind} option", "value") ==
              ["Alpha", "Beta", "[Unset]", "Retired option"]
 
-    assert Floki.attribute(d, "#project_attr_filter_#{kind} option[selected]", "value") ==
+    assert Floki.attribute(d, "#attr_filter_#{kind} option[selected]", "value") ==
              ["[Unset]", "Retired option"]
 
-    assert "[Unset]" in Floki.attribute(doc.(%{}), "#project_attr_filter_#{kind} option", "value")
+    assert "[Unset]" in Floki.attribute(doc.(%{}), "#attr_filter_#{kind} option", "value")
 
     d = doc.(%{seen => %{"date_min" => "2024-01-01", "date_max" => "2024-02-02"}})
 
     assert Enum.zip(
-             Floki.attribute(d, "#project_attr_filter_#{seen} input", "name"),
-             Floki.attribute(d, "#project_attr_filter_#{seen} input", "value")
+             Floki.attribute(d, "#attr_filter_#{seen} input", "name"),
+             Floki.attribute(d, "#attr_filter_#{seen} input", "value")
            ) == [
              {"search[project_attributes][#{seen}][date_min]", "2024-01-01"},
              {"search[project_attributes][#{seen}][date_max]", "2024-02-02"}
            ]
 
-    picker = Floki.find(d, "#project_attribute_filter_picker_#{project.id}")
+    picker = Floki.find(d, "#filter_picker")
     text = Floki.text(picker)
     for label <- ["Kind", "<b>Notes</b> \"'", "Seen", "Kind: Detail"], do: assert(text =~ label)
     assert picker |> Floki.find("button[disabled]") |> Floki.text() =~ "Seen"
@@ -369,7 +369,7 @@ defmodule PlatformWeb.MediaLiveTest do
     Memoize.invalidate()
     send(view.pid, {:refresh_data})
     assert results(view) == both
-    refute has_element?(view, "#project_attr_filter_#{kind}")
+    refute has_element?(view, "#attr_filter_#{kind}")
     assert {_, ["river"]} = inputs(view, notes)
 
     csv = export.(%{"project_id" => project.id, "project_attributes" => filters})
@@ -416,7 +416,7 @@ defmodule PlatformWeb.MediaLiveTest do
       |> get(incidents_path(project, %{}))
       |> html_response(200)
       |> Floki.parse_document!()
-      |> Floki.find("#custom_filters_#{project.id}, [id^=project_attribute_filter_picker]")
+      |> Floki.find("#search_filters, #filter_picker")
 
     expressions =
       for attribute <- ["x-show", "x-on:click", "x-bind:disabled"],
@@ -429,31 +429,70 @@ defmodule PlatformWeb.MediaLiveTest do
     for expression <- expressions, do: refute(expression =~ "''+alert")
   end
 
-  test "all custom attribute filters can be cleared", %{
-    conn: conn,
-    project: project,
-    kind: kind,
-    notes: notes
-  } do
-    row = "#custom_filters_#{project.id}"
-    {:ok, view, _html} = live(conn, incidents_path(project, %{}, %{"query" => "incident"}))
-    assert has_element?(view, row <> "[style='display: none']")
+  test "built-in filters show their state, and can be removed", %{conn: conn, project: project} do
+    filters = [
+      {"status", %{"attr_status" => ["To Do", "[Unset]"]}, "Status: To Do +1"},
+      {"geolocation", %{"attr_geolocation" => "1, 2"}, "Geolocation: 1, 2 (10 km)"},
+      {"geolocation", %{"attr_geolocation" => "1, 2", "attr_geolocation_radius" => "0.5"},
+       "Geolocation: 1, 2 (0.5 km)"},
+      {"geolocation", %{"attr_geolocation" => "nowhere"}, "Geolocation: nowhere (10 km)"},
+      {"date", %{"attr_date_min" => "2024-01-01", "attr_date_max" => "2024-02-02"},
+       "Date: 2024-01-01 \u2013 2024-02-02"},
+      {"tags", %{"attr_tags" => ["[Unset]"]}, "Tags: None"},
+      {"sensitive", %{"attr_sensitive" => ["Graphic Violence"]}, "Sensitivity: Graphic Violence"}
+    ]
 
-    # There is nothing to clear, so this doesn't change the URL (or its patch would be next)
-    view |> element(row <> " button", "Clear all") |> render_click()
+    # They are also available without a project
+    for {name, params, text} <- filters, project_id <- [project.id, ""] do
+      params = Map.merge(params, %{"query" => "incident", "project_id" => project_id})
+      {:ok, view, _html} = live(conn, incidents_path(project, %{}, params))
+      chip = "#attr_filter_#{name}"
 
-    filters = %{kind => %{"values" => ["Alpha"]}, notes => %{"text" => "river"}}
-    render_patch(view, incidents_path(project, filters, %{"query" => "incident"}))
-    assert patched_params(view)["project_attributes"] == filters
-    assert results(view) == ["first incident"]
-    refute has_element?(view, row <> "[style='display: none']")
+      assert view
+             |> element(chip <> " button[aria-haspopup]")
+             |> render()
+             |> Floki.parse_fragment!()
+             |> Floki.text()
+             |> String.split()
+             |> Enum.join(" ") == text
 
-    view |> element(row <> " button", "Clear all") |> render_click()
-    params = patched_params(view)
-    refute Map.has_key?(params, "project_attributes")
-    assert params["query"] == "incident"
-    assert results(view) == ["first incident", "second incident"]
-    assert has_element?(view, row <> "[style='display: none']")
+      assert has_element?(view, "#filter_picker button[disabled]")
+      refute has_element?(view, chip <> "[style='display: none']")
+
+      view |> element(chip <> " button[phx-click]") |> render_click()
+
+      assert patched_params(view) ==
+               %{"display" => "cards", "project_id" => project_id, "query" => "incident"}
+
+      assert results(view) == ["first incident", "second incident"]
+      refute has_element?(view, "#filter_picker button[disabled]")
+      assert has_element?(view, chip <> "[style='display: none']")
+
+      # It is no longer applied, so this does nothing (or its patch would be next)
+      view |> element(chip <> " button[phx-click]") |> render_click()
+    end
+  end
+
+  test "the geolocation radius shown is the one that is used", %{conn: conn, project: project} do
+    media =
+      media_fixture(%{project_id: project.id, attr_description: "first incident by the sea"})
+
+    # About 1.1 km from (0, 0)
+    {:ok, _} =
+      Material.update_media_attribute(media, Material.Attribute.get_attribute(:geolocation), %{
+        "location" => "0.01, 0"
+      })
+
+    for {radius, selected, found} <- [
+          {nil, "10", true},
+          {"5", "5", true},
+          {"0.5", "0.5", false}
+        ] do
+      params = %{"attr_geolocation" => "0, 0", "attr_geolocation_radius" => radius}
+      {:ok, view, _html} = live(conn, incidents_path(project, %{}, params))
+      assert has_element?(view, "#attr_filter_geolocation option[selected][value='#{selected}']")
+      assert results(view) == if(found, do: ["first incident"], else: [])
+    end
   end
 
   test "removed filters are not remembered", %{

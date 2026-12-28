@@ -174,28 +174,14 @@ defmodule PlatformWeb.MediaLive.Index do
     {:noreply, handle_params_internal(params, socket)}
   end
 
-  # Remove custom attribute filters. The client clears their inputs itself.
-  defp update_project_attribute_filters(socket, fun) do
-    filters = Map.get(socket.assigns.query_params, "project_attributes", %{})
-
-    case fun.(filters) do
-      ^filters ->
-        socket
-
-      updated ->
-        params =
-          socket.assigns.query_params
-          |> Map.delete("page")
-          |> Map.put("project_attributes", updated)
-          |> Material.MediaSearch.restrict_project_attribute_filters(
-            socket.assigns.active_project
-          )
-
-        socket
-        |> assign(:patched_by_event, true)
-        |> push_patch(to: Routes.live_path(socket, __MODULE__, params))
+  defp remove_project_attribute_filter(%{"project_attributes" => filters} = params, id) do
+    case Map.delete(filters, id) do
+      filters when filters == %{} -> Map.delete(params, "project_attributes")
+      filters -> Map.put(params, "project_attributes", filters)
     end
   end
+
+  defp remove_project_attribute_filter(params, _id), do: params
 
   # Postgres can't store null bytes in JSON
   defp without_null_bytes(%{} = params),
@@ -472,12 +458,39 @@ defmodule PlatformWeb.MediaLive.Index do
      |> push_patch(to: Routes.live_path(socket, __MODULE__, merged_params), replace: true)}
   end
 
-  def handle_event("remove_project_attribute_filter", %{"id" => id}, socket) do
-    {:noreply, update_project_attribute_filters(socket, &Map.delete(&1, id))}
-  end
+  # The client clears the inputs of the removed filter itself
+  def handle_event("remove_filter", %{"id" => id}, socket) do
+    previous_params = socket.assigns.query_params
 
-  def handle_event("clear_project_attribute_filters", _params, socket) do
-    {:noreply, update_project_attribute_filters(socket, fn _ -> %{} end)}
+    params =
+      case id do
+        "status" ->
+          Map.delete(previous_params, "attr_status")
+
+        "tags" ->
+          Map.delete(previous_params, "attr_tags")
+
+        "sensitive" ->
+          Map.delete(previous_params, "attr_sensitive")
+
+        "date" ->
+          Map.drop(previous_params, ["attr_date_min", "attr_date_max"])
+
+        "geolocation" ->
+          Map.drop(previous_params, ["attr_geolocation", "attr_geolocation_radius"])
+
+        _ ->
+          remove_project_attribute_filter(previous_params, id)
+      end
+
+    if params == previous_params do
+      {:noreply, socket}
+    else
+      {:noreply,
+       socket
+       |> assign(:patched_by_event, true)
+       |> push_patch(to: Routes.live_path(socket, __MODULE__, Map.delete(params, "page")))}
+    end
   end
 
   def handle_event(

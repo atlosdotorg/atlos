@@ -21,7 +21,7 @@ defmodule Platform.Material.MediaSearch do
     attr_date_min: :date,
     attr_date_max: :date,
     attr_geolocation: :string,
-    attr_geolocation_radius: :integer,
+    attr_geolocation_radius: :float,
     project_id: :string,
     # Map of project attribute ID => filter (see `project_attribute_filters/1`)
     project_attributes: :map,

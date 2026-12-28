@@ -1456,21 +1456,60 @@ defmodule PlatformWeb.Components do
     """
   end
 
-  defp project_attribute_filter_summary(%{values: [_ | _] = values}) do
+  # A short description of the current filter for the given attribute, or nil if there is none
+  defp attr_filter_summary(_changeset, active_filters, %Attribute{
+         schema_field: :project_attributes,
+         name: id
+       }),
+       do: active_filters |> Map.get(id) |> filter_summary()
+
+  defp attr_filter_summary(changeset, _active_filters, %Attribute{type: :date}),
+    do:
+      filter_summary(%{
+        date_min: Ecto.Changeset.get_change(changeset, :attr_date_min),
+        date_max: Ecto.Changeset.get_change(changeset, :attr_date_max)
+      })
+
+  defp attr_filter_summary(changeset, _active_filters, %Attribute{type: :location} = attr) do
+    with location when is_binary(location) <-
+           Ecto.Changeset.get_change(changeset, attr.schema_field) do
+      "#{location} (#{geolocation_radius(changeset)} km)"
+    end
+  end
+
+  defp attr_filter_summary(changeset, _active_filters, attr),
+    do: filter_summary(%{values: Ecto.Changeset.get_change(changeset, attr.schema_field)})
+
+  # Whole numbers are returned as integers, to match the options
+  defp geolocation_radius(changeset) do
+    radius = Ecto.Changeset.get_change(changeset, :attr_geolocation_radius, 10)
+    if radius == trunc(radius), do: trunc(radius), else: radius
+  end
+
+  defp filter_summary(%{values: [_ | _] = values}) do
     first = if hd(values) == "[Unset]", do: "None", else: hd(values)
     if length(values) > 1, do: "#{first} +#{length(values) - 1}", else: first
   end
 
-  defp project_attribute_filter_summary(%{text: text}) when is_binary(text),
+  defp filter_summary(%{text: text}) when is_binary(text),
     do: "\u201C#{Utils.truncate(text, 20)}\u201D"
 
-  defp project_attribute_filter_summary(%{date_min: min, date_max: max})
-       when is_binary(min) and is_binary(max),
-       do: "#{min} \u2013 #{max}"
+  defp filter_summary(%{date_min: min, date_max: max}) when not is_nil(min) and not is_nil(max),
+    do: "#{min} \u2013 #{max}"
 
-  defp project_attribute_filter_summary(%{date_min: min}) when is_binary(min), do: "from #{min}"
-  defp project_attribute_filter_summary(%{date_max: max}) when is_binary(max), do: "until #{max}"
-  defp project_attribute_filter_summary(_), do: nil
+  defp filter_summary(%{date_min: min}) when not is_nil(min), do: "from #{min}"
+  defp filter_summary(%{date_max: max}) when not is_nil(max), do: "until #{max}"
+  defp filter_summary(_), do: nil
+
+  # The built-in attributes that can be filtered on, as {attribute, label} pairs
+  defp core_filter_attributes(user) do
+    projects = Platform.Projects.list_projects_for_user(user)
+
+    for name <- [:status, :geolocation, :date, :tags, :sensitive] do
+      attr = Attribute.get_attribute(name, projects: projects)
+      {attr, attr.label}
+    end
+  end
 
   @doc """
   The custom attributes of the given project that can be filtered on, as {attribute, label} pairs.
@@ -1492,10 +1531,11 @@ defmodule PlatformWeb.Components do
   end
 
   @doc """
-  The "+ Filter" menu for adding custom attribute filters. Must be rendered inside the
-  Alpine scope that holds the `added` list of attribute IDs.
+  The "+ Filter" menu for adding filters. Must be rendered inside the Alpine scope that holds
+  the `added` list of attribute names. Takes the attributes as a list of {heading, [{attribute,
+  label}]} groups, and the names of those that are already being filtered on.
   """
-  def project_attribute_filter_picker(assigns) do
+  def filter_picker(assigns) do
     ~H"""
     <article
       class="relative text-left overflow-visible"
@@ -1504,7 +1544,7 @@ defmodule PlatformWeb.Components do
       x-on:keydown.escape.window="close()"
       x-on:phx:update.window="place()"
       x-on:resize.window="place()"
-      id={"project_attribute_filter_picker_#{@project.id}"}
+      id="filter_picker"
     >
       <button
         type="button"
@@ -1537,43 +1577,49 @@ defmodule PlatformWeb.Components do
             class="w-full border-0 p-0 text-sm text-gray-900 placeholder-gray-500 focus:ring-0"
           />
         </label>
-        <div class="py-1 max-h-80 overflow-y-auto" x-ref="options">
-          <p class="px-3 pt-1 pb-1.5 text-xs font-medium uppercase tracking-wide text-gray-500">
-            <%= @project.code %> attributes
-          </p>
-          <%= for {attr, label} <- @attributes do %>
-            <% applied = Map.has_key?(@active_filters, attr.name) %>
-            <button
-              type="button"
-              class="flex w-full items-center justify-between gap-4 px-3 py-2 text-left text-sm text-gray-900 hover:bg-neutral-100 disabled:text-gray-500 disabled:hover:bg-transparent"
-              x-show={"#{Jason.encode!(String.downcase(label))}.includes(q.toLowerCase())"}
-              disabled={applied}
-              x-bind:disabled={"#{applied} || added.includes(#{Jason.encode!(attr.name)})"}
-              x-on:click={"added.push(#{Jason.encode!(attr.name)}); open = false; q = ''; setTimeout(() => $dispatch('atlos-open-attr-filter', #{Jason.encode!(attr.name)}), 0)"}
+        <div class="py-1 max-h-96 overflow-y-auto" x-ref="options">
+          <%= for {heading, attributes} <- @groups, attributes != [] do %>
+            <p
+              class="px-3 pt-2 pb-1.5 text-xs font-medium uppercase tracking-wide text-gray-500"
+              x-show="q === ''"
             >
-              <span class="truncate"><%= label %></span>
-              <span
-                class="flex items-center gap-1 text-xs shrink-0 text-urge-600"
-                x-show={"#{applied} || added.includes(#{Jason.encode!(attr.name)})"}
+              <%= heading %>
+            </p>
+            <%= for {attr, label} <- attributes do %>
+              <% applied = attr.name in @applied %>
+              <button
+                type="button"
+                class="flex w-full items-center justify-between gap-4 px-3 py-2 text-left text-sm text-gray-900 hover:bg-neutral-100 disabled:text-gray-500 disabled:hover:bg-transparent"
+                x-show={"#{Jason.encode!(String.downcase(label))}.includes(q.toLowerCase())"}
+                disabled={applied}
+                x-bind:disabled={"#{applied} || added.includes(#{Jason.encode!(attr.name)})"}
+                x-on:click={"added.push(#{Jason.encode!(attr.name)}); open = false; q = ''; setTimeout(() => $dispatch('atlos-open-attr-filter', #{Jason.encode!(attr.name)}), 0)"}
               >
-                <Heroicons.check mini class="h-4 w-4" /> Applied
-              </span>
-              <span
-                class="text-xs shrink-0 text-gray-500"
-                x-show={"!(#{applied} || added.includes(#{Jason.encode!(attr.name)}))"}
-              >
-                <%= case attr.type do
-                  :select -> "Select"
-                  :multi_select -> "Multi-select"
-                  :text -> "Text"
-                  :date -> "Date range"
-                end %>
-              </span>
-            </button>
+                <span class="truncate"><%= label %></span>
+                <span
+                  class="flex items-center gap-1 text-xs shrink-0 text-urge-600"
+                  x-show={"#{applied} || added.includes(#{Jason.encode!(attr.name)})"}
+                >
+                  <Heroicons.check mini class="h-4 w-4" /> Applied
+                </span>
+                <span
+                  class="text-xs shrink-0 text-gray-500"
+                  x-show={"!(#{applied} || added.includes(#{Jason.encode!(attr.name)}))"}
+                >
+                  <%= case attr.type do
+                    :select -> "Select"
+                    :multi_select -> "Multi-select"
+                    :text -> "Text"
+                    :date -> "Date range"
+                    :location -> "Location"
+                  end %>
+                </span>
+              </button>
+            <% end %>
           <% end %>
           <p
             class="px-3 py-2 text-sm text-gray-500"
-            x-show={"![#{@attributes |> Enum.map(fn {_, l} -> Jason.encode!(String.downcase(l)) end) |> Enum.join(", ")}].some(l => l.includes(q.toLowerCase()))"}
+            x-show={"![#{for({_, attributes} <- @groups, {_, l} <- attributes, do: Jason.encode!(String.downcase(l))) |> Enum.join(", ")}].some(l => l.includes(q.toLowerCase()))"}
           >
             No matching attributes
           </p>
@@ -1583,21 +1629,13 @@ defmodule PlatformWeb.Components do
     """
   end
 
-  def attr_filter(%{attr: %Attribute{schema_field: :project_attributes}} = assigns) do
-    filter =
-      Map.get(assigns.active_filters, assigns.attr.name) ||
-        %{values: [], text: nil, date_min: nil, date_max: nil}
+  # A filter in the search form: a button that shows what is being filtered on and opens the
+  # menu with the filter's inputs (the inner block), and a button to remove it. Inactive filters
+  # stay hidden until they are added from the "+ Filter" menu (see `filter_picker/1`), which
+  # tracks them in the `added` list.
+  defp filter_chip(assigns) do
+    assigns = assign(assigns, :is_active, not is_nil(assigns.summary))
 
-    assigns =
-      assigns
-      |> assign(:filter, filter)
-      |> assign(:is_active, filter != %{values: [], text: nil, date_min: nil, date_max: nil})
-      |> assign(:summary, project_attribute_filter_summary(filter))
-      |> assign(:input_name, "#{assigns.form.name}[project_attributes][#{assigns.attr.name}]")
-      |> assign_new(:label, fn -> assigns.attr.label end)
-
-    # Inactive custom filters stay hidden until they are added from the "+ Filter" menu
-    # (see `project_attribute_filter_picker/1`), which tracks them in the `added` list.
     ~H"""
     <article
       class="relative text-left overflow-visible"
@@ -1606,9 +1644,9 @@ defmodule PlatformWeb.Components do
       x-on:keydown.escape.window="close()"
       x-on:phx:update.window="place()"
       x-on:resize.window="place()"
-      x-show={"#{@is_active} || added.includes(#{Jason.encode!(@attr.name)})"}
+      x-show={"#{@is_active} || added.includes(#{Jason.encode!(@name)})"}
       style={if @is_active, do: nil, else: "display: none"}
-      x-on:atlos-open-attr-filter.window={"if ($event.detail === #{Jason.encode!(@attr.name)}) show(true)"}
+      x-on:atlos-open-attr-filter.window={"if ($event.detail === #{Jason.encode!(@name)}) show(true)"}
       id={@id}
     >
       <div class={"transition-all flex h-8 border shadow-sm rounded-lg text-sm " <>
@@ -1645,10 +1683,10 @@ defmodule PlatformWeb.Components do
             else
               "text-gray-500 hover:bg-neutral-100"
             end}
-          phx-click="remove_project_attribute_filter"
-          phx-value-id={@attr.name}
+          phx-click="remove_filter"
+          phx-value-id={@name}
           phx-page-loading
-          x-on:click={"open = false; added = added.filter(id => id !== #{Jason.encode!(@attr.name)}); window.clearInputs($el.closest('article'))"}
+          x-on:click={"open = false; added = added.filter(id => id !== #{Jason.encode!(@name)}); window.clearInputs($el.closest('article'))"}
           data-tooltip="Remove filter"
         >
           <Heroicons.x_mark mini class="h-4 w-4" />
@@ -1671,67 +1709,7 @@ defmodule PlatformWeb.Components do
             Filter <%= @label %> to...
           </p>
           <div>
-            <%= case @attr.type do %>
-              <% x when x == :multi_select or x == :select -> %>
-                <div
-                  phx-update="ignore"
-                  id={"attr_select_#{@attr.name}_#{@inputs_version}"}
-                  class="phx-form"
-                >
-                  <select
-                    multiple
-                    name={@input_name <> "[values][]"}
-                    id={"attr_select_#{@attr.name}_#{@inputs_version}_input"}
-                    data-descriptions={
-                      Jason.encode!(%{"[Unset]" => "No #{String.downcase(@attr.label)} set"})
-                    }
-                  >
-                    <%= options_for_select(
-                      Enum.uniq(Attribute.options(@attr) ++ @filter.values ++ ["[Unset]"]),
-                      @filter.values
-                    ) %>
-                  </select>
-                </div>
-              <% :text -> %>
-                <div class="ts-ignore">
-                  <input
-                    type="text"
-                    name={@input_name <> "[text]"}
-                    id={"attr_text_#{@attr.name}_#{@inputs_version}_input"}
-                    value={@filter.text}
-                    placeholder="Contains..."
-                    x-on:keydown.enter.prevent="$event.target.form.requestSubmit()"
-                    class="input-base w-full"
-                    phx-debounce="1000"
-                  />
-                </div>
-              <% :date -> %>
-                <div>
-                  <div class="flex gap-2 items-center">
-                    <input
-                      type="date"
-                      name={@input_name <> "[date_min]"}
-                      id={"attr_date_min_#{@attr.name}_#{@inputs_version}_input"}
-                      value={@filter.date_min}
-                      class="input-base inline-flex items-center"
-                      phx-debounce="2000"
-                    />
-                    <span class="text-sm text-gray-600">until</span>
-                    <input
-                      type="date"
-                      name={@input_name <> "[date_max]"}
-                      id={"attr_date_max_#{@attr.name}_#{@inputs_version}_input"}
-                      value={@filter.date_max}
-                      class="input-base inline-flex items-center"
-                      phx-debounce="2000"
-                    />
-                  </div>
-                  <p class="support text-gray-600 mt-1">
-                    For an open ended range, leave the field blank.
-                  </p>
-                </div>
-              <% _ -> %>
-            <% end %>
+            <%= render_slot(@inner_block) %>
           </div>
         </div>
       </div>
@@ -1739,157 +1717,168 @@ defmodule PlatformWeb.Components do
     """
   end
 
-  def attr_filter(assigns) do
+  def attr_filter(%{attr: %Attribute{schema_field: :project_attributes}} = assigns) do
     assigns =
-      assign(
-        assigns,
-        :is_active,
-        Ecto.Changeset.get_change(assigns.form.source, assigns.attr.schema_field) != nil or
-          (assigns.attr.type == :date and
-             (Ecto.Changeset.get_change(assigns.form.source, :attr_date_min) != nil or
-                Ecto.Changeset.get_change(assigns.form.source, :attr_date_max) != nil))
+      assigns
+      |> assign(
+        :filter,
+        Map.get(assigns.active_filters, assigns.attr.name) ||
+          %{values: [], text: nil, date_min: nil, date_max: nil}
       )
+      |> assign(:input_name, "#{assigns.form.name}[project_attributes][#{assigns.attr.name}]")
 
     ~H"""
-    <article
-      class="relative text-left overflow-visible"
-      x-data="filterMenu()"
-      x-on:click.away="open = false"
-      x-on:keydown.escape.window="close()"
-      x-on:phx:update.window="place()"
-      x-on:resize.window="place()"
-      id={@id}
-    >
-      <div>
-        <button
-          type="button"
-          class={"transition-all flex h-8 border shadow-sm rounded-lg py-1 px-2 w-full justify-center items-center gap-x-1 text-sm text-gray-900 " <>
-            if @is_active do
-              "text-white bg-urge-500 border-urge-500"
-            else
-              "bg-white"
-            end}
-          aria-haspopup="true"
-          x-on:click="toggle()"
-        >
-          <%= @attr.label %>
-          <svg
-            class="-mr-1 h-5 w-5 opacity-75"
-            viewBox="0 0 20 20"
-            fill="currentColor"
-            aria-hidden="true"
+    <.filter_chip id={@id} name={@attr.name} label={@label} summary={@summary}>
+      <%= case @attr.type do %>
+        <% x when x == :multi_select or x == :select -> %>
+          <div
+            phx-update="ignore"
+            id={"attr_select_#{@attr.name}_#{@inputs_version}"}
+            class="phx-form"
           >
-            <path
-              fill-rule="evenodd"
-              d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z"
-              clip-rule="evenodd"
-            />
-          </svg>
-        </button>
-      </div>
-      <div
-        class="absolute right-0 z-[10000] overflow-visible mt-2 w-96 max-w-[calc(100vw-1rem)] origin-top-right rounded-lg bg-white shadow-lg ring-1 ring-black ring-opacity-5 focus:outline-none"
-        x-ref="menu"
-        x-bind:style="`right: ${-shift}px`"
-        role="menu"
-        x-transition
-        aria-orientation="vertical"
-        tabindex="-1"
-        x-show="open"
-        x-cloak
-      >
-        <div class="p-2" role="none">
-          <p class="text-xs font-medium uppercase tracking-wide text-gray-500 mb-1">
-            Filter <%= @attr.label %> to...
-          </p>
-          <div>
-            <%= case @attr.type do %>
-              <% x when x == :multi_select or x == :select -> %>
-                <div
-                  phx-update="ignore"
-                  id={"attr_select_#{@attr.name}_#{@inputs_version}"}
-                  class="phx-form"
-                >
-                  <%= multiple_select(
-                    @form,
-                    @attr.schema_field,
-                    Attribute.options(@attr) ++ if(not @attr.required, do: ["[Unset]"], else: []),
-                    id: "attr_select_#{@attr.name}_#{@inputs_version}_input",
-                    data_descriptions:
-                      Jason.encode!(
-                        (@attr.option_descriptions || %{})
-                        |> Map.put("[Unset]", "No #{String.downcase(@attr.label)} set")
-                      )
-                  ) %>
-                </div>
-              <% :location -> %>
-                <div>
-                  <div class="flex flex-col gap-2 items-center ts-ignore">
-                    <%= text_input(
-                      @form,
-                      :attr_geolocation,
-                      id: "search-form-geolocation-#{@inputs_version}",
-                      class: "input-base grow",
-                      "phx-debounce": "500"
-                    ) %>
-                    <span class="text-gray-600 text-sm">within</span>
-                    <%= select(
-                      @form,
-                      :attr_geolocation_radius,
-                      [
-                        {"0.1 km", 0.1},
-                        {"0.5 km", 0.5},
-                        {"1 km", 1},
-                        {"5 km", 5},
-                        {"10 km", 10},
-                        {"25 km", 25},
-                        {"50 km", 50},
-                        {"100 km", 100},
-                        {"250 km", 250},
-                        {"500 km", 500},
-                        {"1000 km", 1000}
-                      ],
-                      default: 10,
-                      class: "input-base shrink"
-                    ) %>
-                  </div>
-                  <p class="support text-gray-600 my-1">
-                    Input the location in the format: <code>latitude, longitude</code>
-                  </p>
-                  <p class="support text-critical-600">
-                    <%= error_tag(@form, :attr_geolocation) %>
-                  </p>
-                </div>
-              <% :date -> %>
-                <div>
-                  <div class="flex gap-2 items-center">
-                    <%= date_input(
-                      @form,
-                      :attr_date_min,
-                      id: "search-form-date-min-#{@inputs_version}",
-                      class: "input-base inline-flex items-center",
-                      phx_debounce: 2000
-                    ) %>
-                    <span class="text-sm text-gray-600">until</span>
-                    <%= date_input(
-                      @form,
-                      :attr_date_max,
-                      id: "search-form-date-max-#{@inputs_version}",
-                      class: "input-base inline-flex items-center",
-                      phx_debounce: 2000
-                    ) %>
-                  </div>
-                  <p class="support text-gray-600 mt-1">
-                    For an open ended range, leave the field blank.
-                  </p>
-                </div>
-              <% _ -> %>
-                TODO
-            <% end %>
+            <select
+              multiple
+              name={@input_name <> "[values][]"}
+              id={"attr_select_#{@attr.name}_#{@inputs_version}_input"}
+              data-descriptions={
+                Jason.encode!(%{"[Unset]" => "No #{String.downcase(@attr.label)} set"})
+              }
+            >
+              <%= options_for_select(
+                Enum.uniq(Attribute.options(@attr) ++ @filter.values ++ ["[Unset]"]),
+                @filter.values
+              ) %>
+            </select>
           </div>
-        </div>
-      </div>
-    </article>
+        <% :text -> %>
+          <div class="ts-ignore">
+            <input
+              type="text"
+              name={@input_name <> "[text]"}
+              id={"attr_text_#{@attr.name}_#{@inputs_version}_input"}
+              value={@filter.text}
+              placeholder="Contains..."
+              x-on:keydown.enter.prevent="$event.target.form.requestSubmit()"
+              class="input-base w-full"
+              phx-debounce="1000"
+            />
+          </div>
+        <% :date -> %>
+          <div>
+            <div class="flex gap-2 items-center">
+              <input
+                type="date"
+                name={@input_name <> "[date_min]"}
+                id={"attr_date_min_#{@attr.name}_#{@inputs_version}_input"}
+                value={@filter.date_min}
+                class="input-base inline-flex items-center"
+                phx-debounce="2000"
+              />
+              <span class="text-sm text-gray-600">until</span>
+              <input
+                type="date"
+                name={@input_name <> "[date_max]"}
+                id={"attr_date_max_#{@attr.name}_#{@inputs_version}_input"}
+                value={@filter.date_max}
+                class="input-base inline-flex items-center"
+                phx-debounce="2000"
+              />
+            </div>
+            <p class="support text-gray-600 mt-1">
+              For an open ended range, leave the field blank.
+            </p>
+          </div>
+      <% end %>
+    </.filter_chip>
+    """
+  end
+
+  def attr_filter(assigns) do
+    ~H"""
+    <.filter_chip id={@id} name={@attr.name} label={@label} summary={@summary}>
+      <%= case @attr.type do %>
+        <% x when x == :multi_select or x == :select -> %>
+          <div
+            phx-update="ignore"
+            id={"attr_select_#{@attr.name}_#{@inputs_version}"}
+            class="phx-form"
+          >
+            <%= multiple_select(
+              @form,
+              @attr.schema_field,
+              Attribute.options(@attr) ++ if(not @attr.required, do: ["[Unset]"], else: []),
+              id: "attr_select_#{@attr.name}_#{@inputs_version}_input",
+              data_descriptions:
+                Jason.encode!(
+                  (@attr.option_descriptions || %{})
+                  |> Map.put("[Unset]", "No #{String.downcase(@attr.label)} set")
+                )
+            ) %>
+          </div>
+        <% :location -> %>
+          <div>
+            <div class="flex flex-col gap-2 items-center ts-ignore">
+              <%= text_input(
+                @form,
+                :attr_geolocation,
+                id: "search-form-geolocation-#{@inputs_version}",
+                class: "input-base grow",
+                "phx-debounce": "500"
+              ) %>
+              <span class="text-gray-600 text-sm">within</span>
+              <%= select(
+                @form,
+                :attr_geolocation_radius,
+                [
+                  {"0.1 km", 0.1},
+                  {"0.5 km", 0.5},
+                  {"1 km", 1},
+                  {"5 km", 5},
+                  {"10 km", 10},
+                  {"25 km", 25},
+                  {"50 km", 50},
+                  {"100 km", 100},
+                  {"250 km", 250},
+                  {"500 km", 500},
+                  {"1000 km", 1000}
+                ],
+                value: geolocation_radius(@form.source),
+                "data-default": 10,
+                class: "input-base shrink"
+              ) %>
+            </div>
+            <p class="support text-gray-600 my-1">
+              Input the location in the format: <code>latitude, longitude</code>
+            </p>
+            <p class="support text-critical-600">
+              <%= error_tag(@form, :attr_geolocation) %>
+            </p>
+          </div>
+        <% :date -> %>
+          <div>
+            <div class="flex gap-2 items-center">
+              <%= date_input(
+                @form,
+                :attr_date_min,
+                id: "search-form-date-min-#{@inputs_version}",
+                class: "input-base inline-flex items-center",
+                phx_debounce: 2000
+              ) %>
+              <span class="text-sm text-gray-600">until</span>
+              <%= date_input(
+                @form,
+                :attr_date_max,
+                id: "search-form-date-max-#{@inputs_version}",
+                class: "input-base inline-flex items-center",
+                phx_debounce: 2000
+              ) %>
+            </div>
+            <p class="support text-gray-600 mt-1">
+              For an open ended range, leave the field blank.
+            </p>
+          </div>
+      <% end %>
+    </.filter_chip>
     """
   end
 
@@ -2826,60 +2815,52 @@ defmodule PlatformWeb.Components do
                 </div>
               </div>
             </div>
-            <% custom_filters =
+            <% core_attributes = core_filter_attributes(@current_user) %>
+            <% custom_attributes =
               if assigns[:active_project], do: project_filter_attributes(@active_project), else: [] %>
             <% active_filters = Material.MediaSearch.project_attribute_filters(@changeset) %>
-            <!-- `added` has the IDs of the custom attribute filters that were added from the menu -->
+            <% filters =
+              for {attr, label} <- core_attributes ++ custom_attributes,
+                  do: {attr, label, attr_filter_summary(@changeset, active_filters, attr)} %>
+            <!-- `added` has the names of the attributes whose filters were added from the menu -->
             <div
-              class={"flex bg-white border rounded sm:border-none sm:rounded-none sm:bg-transparent p-4 sm:p-0 justify-between gap-x-4 gap-y-4 sm:gap-y-2 items-center w-full flex-col sm:flex-row sm:flex-wrap " <> if Enum.member?(@exclude, :pagination) and Enum.member?(@exclude, :filters), do: "hidden", else: ""}
+              class={"flex bg-white border rounded sm:border-none sm:rounded-none sm:bg-transparent p-4 sm:p-0 justify-between gap-x-4 gap-y-4 sm:gap-y-2 items-center xl:items-start w-full flex-col sm:flex-row sm:flex-wrap " <> if Enum.member?(@exclude, :pagination) and Enum.member?(@exclude, :filters), do: "hidden", else: ""}
               x-data="{added: []}"
             >
-              <div class={"order-last sm:order-none sm:shrink-0 whitespace-nowrap " <> if Enum.member?(@exclude, :pagination), do: "hidden", else: ""}>
+              <div class={"order-last sm:order-none sm:shrink-0 whitespace-nowrap xl:h-8 xl:flex xl:items-center " <> if Enum.member?(@exclude, :pagination), do: "hidden", else: ""}>
                 <%= if assigns[:pagination] do %>
                   <%= render_slot(@pagination) %>
                 <% end %>
               </div>
-              <div class={"min-w-0 sm:flex-1 " <> if Enum.member?(@exclude, :filters), do: "hidden", else: ""}>
-                <div class="relative flex flex-wrap items-center sm:justify-end h-full gap-2">
+              <!-- The buttons never move. The filters go next to them if there is space, and below otherwise. -->
+              <div class={
+                if Enum.member?(@exclude, :filters),
+                  do: "hidden",
+                  else: "flex flex-col-reverse gap-2 w-full sm:contents"
+              }>
+                <div
+                  class="flex flex-wrap items-center gap-2 min-w-0 w-full sm:justify-end sm:order-last xl:order-none xl:w-auto xl:flex-1"
+                  id="search_filters"
+                >
                   <.attr_filter
-                    id="status_filter"
+                    :for={{attr, label, summary} <- filters}
+                    id={"attr_filter_#{attr.name}"}
                     form={f}
-                    inputs_version={@inputs_version}
-                    attr={Attribute.get_attribute(:status)}
-                  />
-                  <.attr_filter
-                    id="geolocation_filter"
-                    form={f}
-                    inputs_version={@inputs_version}
-                    attr={Attribute.get_attribute(:geolocation)}
-                  />
-                  <.attr_filter
-                    id="date_filter"
-                    form={f}
-                    inputs_version={@inputs_version}
-                    attr={Attribute.get_attribute(:date)}
-                  />
-                  <.attr_filter
-                    id="tags_filter"
-                    form={f}
-                    inputs_version={@inputs_version}
-                    attr={
-                      Attribute.get_attribute(:tags,
-                        projects: Platform.Projects.list_projects_for_user(@current_user)
-                      )
-                    }
-                  />
-                  <.attr_filter
-                    id="sensitive_filter"
-                    form={f}
-                    inputs_version={@inputs_version}
-                    attr={Attribute.get_attribute(:sensitive)}
-                  />
-                  <.project_attribute_filter_picker
-                    :if={custom_filters != []}
-                    project={@active_project}
-                    attributes={custom_filters}
+                    attr={attr}
+                    label={label}
+                    summary={summary}
                     active_filters={active_filters}
+                    inputs_version={@inputs_version}
+                  />
+                </div>
+                <div class="relative flex shrink-0 items-center gap-2">
+                  <.filter_picker
+                    groups={[
+                      {"General", core_attributes},
+                      {"#{if assigns[:active_project], do: @active_project.code} attributes",
+                       custom_attributes}
+                    ]}
+                    applied={for {attr, _, summary} <- filters, not is_nil(summary), do: attr.name}
                   />
                   <div
                     class="relative text-left overflow-visible"
@@ -2927,37 +2908,6 @@ defmodule PlatformWeb.Components do
                     <% end %>
                   </div>
                 </div>
-              </div>
-              <!-- Custom attribute filters get their own row, so that adding them doesn't move the rest -->
-              <div
-                :if={custom_filters != [] and not Enum.member?(@exclude, :filters)}
-                id={"custom_filters_#{@active_project.id}"}
-                class="flex items-start sm:justify-end gap-4 w-full"
-                x-show={"#{active_filters != %{}} || added.some(id => document.getElementById('project_attr_filter_' + id))"}
-                style={if active_filters == %{}, do: "display: none"}
-              >
-                <div class="flex flex-wrap items-center sm:justify-end gap-2 min-w-0 grow sm:grow-0">
-                  <%= for {attr, label} <- custom_filters do %>
-                    <.attr_filter
-                      id={"project_attr_filter_#{attr.name}"}
-                      form={f}
-                      attr={attr}
-                      label={label}
-                      active_filters={active_filters}
-                      inputs_version={@inputs_version}
-                    />
-                  <% end %>
-                </div>
-                <button
-                  type="button"
-                  class="h-8 shrink-0 sm:order-first text-sm text-gray-600 hover:text-gray-900"
-                  phx-click="clear_project_attribute_filters"
-                  phx-page-loading
-                  x-on:click="added = []; window.clearInputs($el.parentElement)"
-                  data-tooltip="Remove all custom attribute filters"
-                >
-                  Clear all
-                </button>
               </div>
             </div>
           </section>
